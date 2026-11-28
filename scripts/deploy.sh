@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 NODES='
 desktop        local      amd64  bin/yggstore                    -     user:yggstore-node user:yggstore-dashboard
 localmail      localmail  amd64  /usr/local/bin/yggstore         sudo  yggstore yggstore-hub
-localbox-004   pi4        amd64  /usr/local/bin/yggstore         sudo  yggstore-node yggstore-node-localbox-004-usb1 yggstore-node-localbox-004-usb2 yggstore-hub yggstore-dashboard yggstore-dashboard-localbox-004-usb1 yggstore-dashboard-localbox-004-usb2
+localbox-004   pi4        amd64  /usr/local/bin/yggstore         sudo  yggstore-node yggstore-node-localbox-004-usb2 yggstore-hub yggstore-dashboard yggstore-dashboard-localbox-004-usb1 yggstore-dashboard-localbox-004-usb2
 localbox-003   pi3        arm64  /usr/local/bin/yggstore         sudo  yggstore-node yggstore-hub yggstore-dashboard
 localbox-002   local      amd64  /media/peter/storage1/yggnodes/localbox-002/yggstore/bin/yggstore -  docker:localbox-002-node-1 docker:localbox-002-dashboard-1
 '
