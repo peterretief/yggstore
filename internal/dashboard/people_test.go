@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peterretief/yggstore/internal/hub"
 )
@@ -111,5 +112,32 @@ func TestPeopleOnTheBox(t *testing.T) {
 	st, _ := hub.Load(state)
 	if _, err := os.Stat(filepath.Join(st.People[0].Path, "files")); err != nil {
 		t.Fatal("no folder made for Anna")
+	}
+
+	// A device asks to open Anna's files; the admin lets it in here, or
+	// ignores another.
+	do("POST", "/api/box/people/resume", `{"name":"anna"}`)
+	hub.Update(context.Background(), state, func(s *hub.HubState) error {
+		s.Ask("200::a1", "browser tab", "anna", time.Now())
+		s.Ask("200::a2", "who knows", "", time.Now())
+		return nil
+	})
+	var withAsks struct{ Asks []hub.DeviceAsk }
+	json.Unmarshal(do("GET", "/api/box/people", "").Body.Bytes(), &withAsks)
+	if len(withAsks.Asks) != 2 || withAsks.Asks[0].Who != "anna" {
+		t.Fatalf("asks: %+v", withAsks.Asks)
+	}
+	if w := do("POST", "/api/box/people/device-allow", `{"name":"anna","addr":"200::a1"}`); w.Code != 200 {
+		t.Fatalf("device-allow: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/api/box/people/ask-ignore", `{"addr":"200::a2"}`); w.Code != 200 {
+		t.Fatalf("ask-ignore: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/api/box/people/ask-ignore", `{"addr":"200::a2"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("ignoring twice: %d", w.Code)
+	}
+	st, _ = hub.Load(state)
+	if len(st.Asks) != 0 || len(st.People[0].FilesDevices) != 1 || st.People[0].FilesDevices[0].Name != "browser tab" {
+		t.Fatalf("after allow and ignore: asks %+v, devices %+v", st.Asks, st.People[0].FilesDevices)
 	}
 }

@@ -1575,7 +1575,7 @@ if (PAGE === "admin") { refreshDevices(); setInterval(refreshDevices, 5000); }
 // suspends or removes them.
 let peopleKey = "", peopleLink = null;
 async function refreshPeople() {
-  if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#people input")) return;
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#people input, #people select")) return;
   let st;
   try { st = await (await fetch("api/box/people", {cache: "no-store"})).json(); } catch { return; }
   $("peopleWrap").hidden = !st.on;
@@ -1589,6 +1589,11 @@ async function refreshPeople() {
     const state = p.removed ? `<span class="pill bad">removed</span>` : p.suspended ? `<span class="pill warn">suspended</span>`
       : p.devices.length || p.syncthing ? `<span class="pill ok">on</span>` : p.invite_until ? `<span class="pill info">invited</span>` : `<span class="pill info">no devices</span>`;
     const over = p.quota && p.bytes > p.quota;
+    const asking = p.removed ? "" : (st.asks || []).filter(a => (a.who || "").toLowerCase() === p.name.toLowerCase()).map(a =>
+      `<div class="ask"><span class="pill warn">asking</span> <b>${esc(a.name || "a device")}</b> asks to open their files
+      <span class="sub">· ${esc(new Date(a.at * 1000).toLocaleString())} · <span class="mono">${esc(a.addr)}</span></span>
+      <button data-pact="device-allow" data-name="${esc(p.name)}" data-addr="${esc(a.addr)}" data-label="${esc(a.name)}">Allow</button>
+      <button class="del" data-pact="ask-ignore" data-name="${esc(p.name)}" data-addr="${esc(a.addr)}">Ignore</button></div>`).join("");
     const devs = p.devices.map(v => `<div class="sub">${esc(v.name || "a device")} · last on ${esc(when(v.last_seen))}
       <span class="mono">${esc(v.addr)}</span> <button class="del" data-pact="device-remove" data-name="${esc(p.name)}" data-addr="${esc(v.addr)}">Remove</button></div>`).join("");
     const acts = p.removed ? `<button data-pact="add" data-name="${esc(p.name)}">Bring back</button>`
@@ -1644,7 +1649,7 @@ async function refreshPeople() {
       ? "closing: their files are being deleted"
       : `last used ${esc(new Date(t.seen * 1000).toLocaleDateString())} · closes ${esc(new Date(t.closes * 1000).toLocaleDateString())} if unused`}</span></div>`;
     return `<tr><td><b>${esc(p.name)}</b> ${state}${trialLine}${p.invite_until && !p.removed ? `<div class="sub">invite works until ${esc(new Date(p.invite_until * 1000).toLocaleDateString())}</div>` : ""}
-        ${devs}${p.syncthing ? `<div class="sub">${p.syncthing} Syncthing device${p.syncthing == 1 ? "" : "s"}</div>` : ""}${webLine}${site}${doms}${fwd}${link}${ygg}</td>
+        ${asking}${devs}${p.syncthing ? `<div class="sub">${p.syncthing} Syncthing device${p.syncthing == 1 ? "" : "s"}</div>` : ""}${webLine}${site}${doms}${fwd}${link}${ygg}</td>
       <td class="num">${size(p.bytes)}${p.quota ? ` of ${size(p.quota)}` : ""}${over ? ` <span class="pill bad">over</span>` : ""}<div class="sub">${p.files} files</div></td>
       <td class="sub">${p.devices.length ? "last on " + esc(when(last)) : ""}</td>
       <td class="actions">${acts}${p.removed ? "" : `<details style="margin-top:6px"><summary class="sub">Limits</summary>
@@ -1653,7 +1658,16 @@ async function refreshPeople() {
         <label class="sub">devices <input type="number" min="0" step="1" style="width:5em" data-maxdev="${esc(p.name)}" value="${p.max_devices || ""}" placeholder="any"></label>
         <button data-pact="limit" data-name="${esc(p.name)}">Save</button></div></details>`}</td></tr>`;
   }).join("");
-  $("people").innerHTML = `<div class="sub">People on this box open their own files from anywhere, in the browser, over Yggdrasil
+  const names = st.people.filter(p => !p.removed).map(p => p.name);
+  const stray = (st.asks || []).filter(a => !names.some(n => n.toLowerCase() === (a.who || "").toLowerCase()));
+  const strayRows = stray.map(a => `<div class="ask" style="margin-top:6px"><b>${esc(a.name || "a device")}</b>
+      ${a.who ? `says it's ${esc(a.who)}'s` : "named nobody"} <span class="sub">· ${esc(new Date(a.at * 1000).toLocaleString())} · <span class="mono">${esc(a.addr)}</span></span>
+      ${names.length ? `<select data-askfor="${esc(a.addr)}" aria-label="Whose device">${names.map(n => `<option>${esc(n)}</option>`).join("")}</select>
+      <button data-pact="device-allow" data-pick="1" data-addr="${esc(a.addr)}" data-label="${esc(a.name)}">Allow</button>` : ""}
+      <button class="del" data-pact="ask-ignore" data-addr="${esc(a.addr)}">Ignore</button></div>`).join("");
+  $("people").innerHTML = `${strayRows ? `<div class="card" style="padding:10px;margin-bottom:10px"><b>Devices asking to be let in</b>
+      <div class="sub">Only let in a device you know is theirs: it opens all their files.</div>${strayRows}</div>` : ""}
+    <div class="sub">People on this box open their own files from anywhere, in the browser, over Yggdrasil
       (<span class="mono">${esc(st.files_at)}</span>). Each sees only their own. Add someone and give them their temporary password yourself; they sign in
       on the web with it and choose their own.</div>
     ${rows ? `<table style="margin-top:10px"><thead><tr><th>Person</th><th>Stores</th><th>Seen</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
@@ -1680,7 +1694,12 @@ $("people").addEventListener("click", async ev => {
   if (act === "invite-cancel" && !confirm(`Cancel ${name}'s invite? The link stops working. Only do this if it went to the wrong person: otherwise send the same link again.`)) return;
   if (act === "invite-cancel" && peopleLink && peopleLink.name === name) peopleLink = null;
   if (act === "password" && b.dataset.has && !confirm(`Give ${name} a new temporary password? Their password now, and the browsers it signed in, stop working.`)) return;
-  if (act === "device-remove") body.addr = b.dataset.addr;
+  if (act === "device-remove" || act === "ask-ignore") body.addr = b.dataset.addr;
+  if (act === "device-allow") {
+    body.addr = b.dataset.addr; body.label = b.dataset.label || "";
+    if (b.dataset.pick) body.name = document.querySelector(`[data-askfor="${CSS.escape(b.dataset.addr)}"]`).value;
+    if (!confirm(`Let ${body.label || "this device"} open ${body.name}'s files? Only if you know it's theirs.`)) return;
+  }
   if (act === "domain") body.label = document.querySelector(`[data-domain="${CSS.escape(name)}"]`).value.trim();
   if (act === "name") body.label = (document.querySelector(`[data-label="${CSS.escape(name)}"]`).value.trim() || name).toLowerCase();
   if (act === "forward-allow" && !confirm(`Forward ${name}'s mail to ${b.closest("div").querySelector("b").textContent}?`)) return;

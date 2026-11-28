@@ -182,7 +182,14 @@ func (d *Dashboard) handlePeople(w http.ResponseWriter, r *http.Request) {
 		}
 		people = append(people, bp)
 	}
-	out["people"], out["files_at"], out["domain"] = people, d.boxURL()+hub.FilesPath, peers.GroupDomain(list)
+	// Devices asking to open someone's files (hub/files.go): the admin
+	// lets them in here, under the person they named or another.
+	st.PruneAsks(time.Now())
+	asks := st.Asks
+	if asks == nil {
+		asks = []hub.DeviceAsk{}
+	}
+	out["people"], out["files_at"], out["domain"], out["asks"] = people, d.boxURL()+hub.FilesPath, peers.GroupDomain(list), asks
 	writeJSONResp(w, out)
 }
 
@@ -196,7 +203,7 @@ func (d *Dashboard) handlePeopleAction(w http.ResponseWriter, r *http.Request) {
 		Addr       string
 		Quota      *int64 // bytes, 0 for no limit
 		MaxDevices *int   `json:"max_devices"`
-		Label      string // for "name": the name to ask the group for
+		Label      string // for "name": the name to ask the group for; for "device-allow": the device's name
 		Password   string // for "set-password"
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
@@ -310,6 +317,13 @@ func (d *Dashboard) handlePeopleAction(w http.ResponseWriter, r *http.Request) {
 			s.People[i].SiteAsk = strings.TrimPrefix(action, "site-")
 			done = map[string]string{"site-live": req.Name + "'s preview goes live within seconds", "site-drop": req.Name + "'s preview is dropped"}[action]
 			return nil
+		case "device-allow":
+			dev, err := s.LetIn(req.Name, req.Addr, req.Label)
+			done = fmt.Sprintf("%s opens %s's files now", dev.Name, req.Name)
+			return err
+		case "ask-ignore":
+			done = "ignored the device at " + req.Addr
+			return s.DropAsk(req.Addr)
 		case "device-remove":
 			who, dev, err := s.LetOut(req.Name, req.Addr)
 			done = fmt.Sprintf("%s can't open %s's files any more", dev.Name, who)

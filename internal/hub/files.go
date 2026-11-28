@@ -142,6 +142,20 @@ func (s *HubState) Ask(addr, name, who string, now time.Time) bool {
 	return true
 }
 
+// DropAsk forgets the ask from the device at addr (the box's owner
+// ignored it).
+func (s *HubState) DropAsk(addr string) error {
+	ip, err := devices.Parse(addr)
+	if err != nil {
+		return err
+	}
+	n := len(s.Asks)
+	if s.Asks = dropAsk(s.Asks, ip); len(s.Asks) == n {
+		return fmt.Errorf("no device at %s is asking", ip)
+	}
+	return nil
+}
+
 // PruneAsks drops the asks older than a day.
 func (s *HubState) PruneAsks(now time.Time) {
 	kept := s.Asks[:0]
