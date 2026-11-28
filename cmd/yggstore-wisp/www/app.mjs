@@ -6,8 +6,9 @@ import { checkSupport, createKernel, wispBackend } from "./unkernel/web.mjs";
 import { Terminal } from "./xterm/xterm.mjs";
 import { FitAddon } from "./xterm/addon-fit.mjs";
 
-// The box whose files to open, over Yggdrasil. (One for now.)
-const BOX = { name: "localbox-004", addr: "201:2833:bb73:58d3:efdd:9d35:aa53:d65b", port: 7490 };
+// The box whose files to open, over Yggdrasil: box.json beside this page
+// ({"name", "addr", "port"}), written when the page is put on a box.
+let BOX;
 // Inside the tab, Yggdrasil dials this; the Wisp server sends every
 // stream to the box's own Yggdrasil, whatever address is asked for.
 const PEER = "tcp://192.0.2.1:14416";
@@ -67,6 +68,8 @@ async function main() {
     return;
   }
   if (!token) { show("needtoken"); return; }
+  BOX = await (await fetch("box.json", { cache: "no-store" })).json();
+  BOX.port ||= 7490;
   show("progress");
 
   step("download", "doing");

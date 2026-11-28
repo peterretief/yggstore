@@ -7,7 +7,8 @@
 #
 #   sh assets.sh OUTDIR [YGGSTACK_SRC]
 # OUTDIR gets index.html and app.mjs too: copy it to the box, and start
-# yggstore-wisp with -www OUTDIR.
+# yggstore-wisp with -www OUTDIR. Beside them, write box.json: the box
+# whose files the tab opens, {"name": "localbox-003", "addr": "201:…"}.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:?usage: assets.sh OUTDIR [YGGSTACK_SRC]}
