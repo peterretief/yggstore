@@ -3,6 +3,8 @@
 // the box's Wisp server (same address as this page), and opens the
 // person's files on their box like any other device.
 import { checkSupport, createKernel, wispBackend } from "./unkernel/web.mjs";
+import { Terminal } from "./xterm/xterm.mjs";
+import { FitAddon } from "./xterm/addon-fit.mjs";
 
 // The box whose files to open, over Yggdrasil. (One for now.)
 const BOX = { name: "localbox-004", addr: "201:2833:bb73:58d3:efdd:9d35:aa53:d65b", port: 7490 };
@@ -126,8 +128,9 @@ async function main() {
   })()));
   let res = await open();
   step("box", "done", `${BOX.name} answered`);
-  shell(sh);
-  if (res.status === 200) return files(res.html);
+  terminal(vm);
+  const box = boxFiles(url);
+  if (res.status === 200) return box.show();
 
   show("ask");
   $("askbtn").onclick = async () => {
@@ -145,33 +148,125 @@ async function main() {
       await new Promise((r) => setTimeout(r, 4000));
       $("askwait").textContent = `${Math.round((Date.now() - start) / 1000)} s`;
       try { res = await open(); } catch { continue; } // keep waiting
-      if (res.status === 200) { show("ask", false); return files(res.html); }
+      if (res.status === 200) { show("ask", false); return box.show(); }
     }
   };
 }
 
-function files(html) {
-  show("files");
-  $("filesframe").srcdoc = html;
-}
+// The person's files, drawn here: the box's own page needs scripts and
+// its own address, so this tab asks the box the same questions (the
+// box's ?op= calls) through its own connection.
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const size = (n) => n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB"
+  : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " bytes";
+const join = (dir, name) => (dir ? dir + "/" + name : name);
+const BIG = 32 << 20; // one request; bigger files: on a computer for now
 
-function shell(sh) {
-  show("shell");
-  const run = async () => {
-    const cmd = $("cmd").value.trim();
-    if (!cmd) return;
-    $("run").disabled = true;
+function boxFiles(url) {
+  const H = { "X-Yggstore": "1" };
+  let here = "", again;
+  const call = async (op, body, headers) => {
+    const r = await within(120000, "The box", vm.fetch(url("/files?op=" + op), { method: "POST", body, headers }));
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || `That didn't work (${r.status})`);
+    return out;
+  };
+  async function list(dir, quiet) {
+    clearTimeout(again);
+    if (!quiet) $("filelist").innerHTML = `<p class="note">Loading…</p>`;
     try {
-      const r = await sh(cmd);
-      $("out").textContent += `$ ${cmd}\n${r.stdout}${r.stderr}`;
-    } catch (e) {
-      $("out").textContent += `$ ${cmd}\n${e}\n`;
+      const out = await call("list", JSON.stringify({ path: dir }), { ...H, "Content-Type": "application/json" });
+      here = out.path || "";
+      const parts = here ? here.split("/") : [];
+      $("crumbs").innerHTML = `<button class="link" data-dir="">Your files</button>` + parts.map((p, i) =>
+        ` › <button class="link" data-dir="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join("");
+      const at = (n) => esc(join(here, n));
+      $("filelist").innerHTML = out.entries.length ? out.entries.map((e) => e.folder
+        ? `<div class="frow"><button class="link" data-dir="${at(e.name)}">📁 ${esc(e.name)}</button><span class="note">${esc(e.note || "")}</span></div>`
+        : e.note
+        ? `<div class="frow"><span>⏳ ${esc(e.name)}</span><span class="note">${esc(e.note)}</span></div>`
+        : `<div class="frow"><button class="link" data-get="${at(e.name)}" title="Download">📄 ${esc(e.name)}</button><span class="note">${size(e.size || 0)}</span></div>`).join("")
+        : `<p class="note">Nothing here yet.</p>`;
+      // Something still being stored: look again shortly.
+      if (out.entries.some((e) => e.note)) again = setTimeout(() => list(here, true), 5000);
+    } catch (e) { $("filelist").innerHTML = ""; $("filesmsg").textContent = e.message; }
+  }
+  async function get(path) {
+    $("filesmsg").textContent = `Downloading ${path}…`;
+    try {
+      const r = await within(300000, "The box", vm.fetch(url("/files?op=get&path=" + encodeURIComponent(path))));
+      if (!r.ok) throw new Error(`Download failed (${r.status})`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([await r.arrayBuffer()]));
+      a.download = path.slice(path.lastIndexOf("/") + 1);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      $("filesmsg").textContent = "";
+    } catch (e) { $("filesmsg").textContent = e.message; }
+  }
+  async function upload(files) {
+    const failed = [];
+    for (const f of files) {
+      if (f.size > BIG) { failed.push(`${f.name} (over 32 MB: for now, upload it from a computer)`); continue; }
+      $("filesmsg").textContent = `Uploading ${f.name}…`;
+      try {
+        await call("put", new Uint8Array(await f.arrayBuffer()), { ...H, "X-Dir": encodeURIComponent(here),
+          "X-Name": encodeURIComponent(f.name), "X-Replace": "0", "Content-Type": "application/octet-stream" });
+      } catch (e) { failed.push(`${f.name}: ${e.message}`); }
     }
-    $("out").scrollTop = $("out").scrollHeight;
-    $("run").disabled = false;
+    $("filesmsg").textContent = failed.length ? "Not uploaded: " + failed.join("; ") : "Uploaded: in your files now, and stored in the group within a minute or so.";
+    list(here, true);
+  }
+  $("filelist").onclick = $("crumbs").onclick = (ev) => {
+    const d = ev.target.closest("[data-dir]");
+    if (d) { $("filesmsg").textContent = ""; return list(d.dataset.dir); }
+    const g = ev.target.closest("[data-get]");
+    if (g) return get(g.dataset.get);
   };
-  $("run").onclick = run;
-  $("cmd").onkeydown = (e) => { if (e.key === "Enter") run(); };
+  $("upbtn").onclick = () => $("pick").click();
+  $("pick").onchange = () => { const f = [...$("pick").files]; $("pick").value = ""; upload(f); };
+  $("mkdir").onclick = async () => {
+    const n = prompt("Name of the new folder");
+    if (!n) return;
+    try { await call("change", JSON.stringify({ op: "folder", path: join(here, n) }), { ...H, "Content-Type": "application/json" }); }
+    catch (e) { $("filesmsg").textContent = e.message; }
+    list(here);
+  };
+  return { show() { show("files"); list(""); } };
+}
+
+// A terminal on the machine in this tab: a login shell on its own pty.
+// When it ends (exit), Enter starts a new one.
+function terminal(vm) {
+  show("shell");
+  const term = new Terminal({ cursorBlink: true, fontSize: 13, convertEol: false,
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", theme: { background: "#0f1215" } });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.open($("term"));
+  fit.fit();
+  let pty = null;
+  const start = async () => {
+    try {
+      pty = await vm.spawn(undefined, undefined, { cols: term.cols, rows: term.rows });
+    } catch (e) { term.write(`\r\nCouldn't start a shell: ${e.message}\r\n`); return; }
+    const p = pty;
+    p.output.pipeTo(new WritableStream({ write: (b) => term.write(b) })).catch(() => {});
+    p.ended.catch(() => {}).finally(() => {
+      if (pty !== p) return;
+      pty = null;
+      term.write("\r\n[the shell ended: press Enter for a new one]\r\n");
+    });
+  };
+  term.onData((d) => {
+    if (pty) pty.write(d).catch(() => {});
+    else if (d === "\r") start();
+  });
+  new ResizeObserver(() => {
+    fit.fit();
+    if (pty) try { pty.resize(term.cols, term.rows); } catch {}
+  }).observe($("term"));
+  start();
 }
 
 // One tab per browser: tabs share this browser's device key, and two

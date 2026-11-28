@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>yggstore in a tab</title>
+<link rel="stylesheet" href="xterm/xterm.css">
 <style>
 :root { --bg:#f6f7f9; --panel:#fff; --ink:#1b1f24; --muted:#66707c; --line:#e3e6ea; --ok:#1f9d55; --bad:#c0392b; --accent:#2563eb; }
 @media (prefers-color-scheme: dark) { :root { --bg:#14171b; --panel:#1c2026; --ink:#e7eaee; --muted:#98a2ad; --line:#2c323a; } }
@@ -27,7 +28,10 @@ button { background:var(--accent); color:#fff; border-color:var(--accent); curso
 button:disabled { opacity:.5; cursor:default; }
 .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin:.5rem 0; }
 .row input { flex:1; min-width:12rem; }
-iframe { width:100%; height:28rem; border:1px solid var(--line); border-radius:8px; background:#fff; }
+button.plain { background:var(--panel); color:var(--ink); border-color:var(--line); }
+button.link { background:none; border:0; color:var(--accent); padding:0; text-align:left; }
+#term { height:22rem; background:#0f1215; border-radius:8px; padding:.4rem; }
+.frow { display:flex; justify-content:space-between; gap:1rem; padding:.45rem 0; border-top:1px solid var(--line); }
 pre { font:12.5px/1.45 ui-monospace, monospace; background:#0f1215; color:#d6dde4; padding:.75rem; border-radius:8px; max-height:20rem; overflow:auto; white-space:pre-wrap; margin:.5rem 0 0; }
 [hidden] { display:none !important; }
 .note { color:var(--muted); font-size:.9rem; }
@@ -78,17 +82,17 @@ pre { font:12.5px/1.45 ui-monospace, monospace; background:#0f1215; color:#d6dde
 
 <section id="files" hidden>
   <h2>Your files</h2>
-  <p class="note">The box's page, fetched through this tab's own connection.</p>
-  <iframe id="filesframe" sandbox title="Your files"></iframe>
+  <div class="row"><span id="crumbs" style="flex:1"></span>
+    <button id="mkdir" class="plain">New folder</button> <button id="upbtn">Upload files here</button>
+    <input type="file" id="pick" multiple hidden></div>
+  <p id="filesmsg" class="note"></p>
+  <div id="filelist"></div>
 </section>
 
 <section id="shell" hidden>
-  <h2>Inside the machine</h2>
-  <div class="row">
-    <input id="cmd" placeholder="a command, such as  uname -a" aria-label="Command">
-    <button id="run">Run</button>
-  </div>
-  <pre id="out"></pre>
+  <h2>Terminal</h2>
+  <p class="note">A shell on the Linux machine in this tab. It's yours to try things in; it goes when the tab closes.</p>
+  <div id="term"></div>
 </section>
 
 <section id="failed" hidden>
@@ -96,6 +100,6 @@ pre { font:12.5px/1.45 ui-monospace, monospace; background:#0f1215; color:#d6dde
   <pre id="failwhy"></pre>
 </section>
 </main>
-<script type="module" src="app.mjs?v=3"></script>
+<script type="module" src="app.mjs?v=6"></script>
 </body>
 </html>
