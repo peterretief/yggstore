@@ -379,6 +379,7 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.HandleFunc("POST /api/delete", d.handleDelete)
 	mux.HandleFunc("POST /api/nodes", d.handleAddNode)
 	mux.HandleFunc("POST /api/nodes/leaving", d.handleLeaving)
+	mux.HandleFunc("POST /api/nodes/remove", d.handleRemoveNode)
 	mux.HandleFunc("POST /api/nodes/owner", d.handleOwner)
 	mux.HandleFunc("POST /api/share", d.handleShare)
 	mux.HandleFunc("POST /api/contacts", d.handleAddContact)
@@ -1225,6 +1226,60 @@ func (d *Dashboard) handleLeaving(w http.ResponseWriter, r *http.Request) {
 			d.event("info", fmt.Sprintf("%s is staying: it takes new shards again", req.Name))
 		}
 	}
+	if kick != nil {
+		kick()
+	}
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleRemoveNode takes a node off the list for good (admin dashboards),
+// for when its disk or drive has gone and it won't be back. A drive pulled
+// without warning leaves its node down but still on the list, since a node
+// that merely goes down is kept (it may be a knocked drive that comes
+// back); this is how an admin says it is gone. The new list reaches every
+// node, and repair rebuilds the node's shards on the others at once: a node
+// that has left the peer list is rebuilt without the usual day's wait. The
+// button for it shows only on a node that is down; the admin node, which
+// keeps the list, can't be removed.
+func (d *Dashboard) handleRemoveNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	d.mu.Lock()
+	admin, kick := d.state.AdminEntry != "", d.repair
+	d.mu.Unlock()
+	if !admin {
+		http.Error(w, "this node is not marked \"admin\": true in peers.json, so it cannot change the list", http.StatusForbidden)
+		return
+	}
+	list, err := peers.Load(d.cfg.PeersPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	i := slices.IndexFunc(list, func(p peers.Peer) bool { return p.Name == req.Name })
+	if i < 0 {
+		http.Error(w, "no node called "+req.Name, http.StatusNotFound)
+		return
+	}
+	if list[i].Admin {
+		http.Error(w, "the admin node keeps the list and can't be removed from it", http.StatusConflict)
+		return
+	}
+	list = slices.Delete(list, i, i+1)
+	if err := peers.Write(d.cfg.PeersPath, list); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	d.event("info", fmt.Sprintf("%s removed from the list; its shards are being rebuilt on the other nodes", req.Name))
 	if kick != nil {
 		kick()
 	}

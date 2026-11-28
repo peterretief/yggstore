@@ -642,11 +642,15 @@ function leavingLine(s, p, self) {
     line = `Moving your files off it: ${p.mine} piece${p.mine === 1 ? "" : "s"} still there.`;
   } else if (p.leaving) {
     line = "None of your files need it now. Other members' dashboards move theirs within half an hour; then it can be switched off.";
+  } else if (!p.up && s.admin_entry && !self) {
+    line = "Down. If its disk or drive is gone for good, remove it and its shards are rebuilt on the other nodes.";
   }
   const button = s.admin_entry && !self && (p.up || p.leaving)
     ? `<button data-leaving="${esc(p.name)}" data-to="${p.leaving ? "" : "1"}">${p.leaving ? "Keep it on" : "Prepare to switch off…"}</button>` : "";
-  if (!line && !button) return "";
-  return `<div class="sub" style="margin-top:8px;display:flex;gap:8px;align-items:center"><span style="flex:1">${line}</span>${button}</div>`;
+  const remove = s.admin_entry && !self && !p.up
+    ? `<button class="del" data-remove="${esc(p.name)}">Remove</button>` : "";
+  if (!line && !button && !remove) return "";
+  return `<div class="sub" style="margin-top:8px;display:flex;gap:8px;align-items:center"><span style="flex:1">${line}</span>${button}${remove}</div>`;
 }
 
 document.addEventListener("click", async e => {
@@ -656,6 +660,17 @@ document.addEventListener("click", async e => {
   if (leaving && !confirm(`Prepare to switch ${name} off?\n\nNothing new will be stored on it, and the group's files are moved off it while it is still on. Leave it on until its card says it can be switched off.`)) return;
   b.disabled = true;
   const r = await post("api/nodes/leaving", {headers: {"Content-Type": "application/json"}, body: JSON.stringify({name, leaving})});
+  if (!r.ok) alert(await r.text());
+  b.disabled = false;
+});
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-remove]");
+  if (!b) return;
+  const name = b.dataset.remove;
+  if (!confirm(`Remove ${name} from the list?\n\nUse this when its disk or drive is gone for good. Its shards are rebuilt on the other nodes, and it stops showing here. If it ever comes back, you can add it again.`)) return;
+  b.disabled = true;
+  const r = await post("api/nodes/remove", {headers: {"Content-Type": "application/json"}, body: JSON.stringify({name})});
   if (!r.ok) alert(await r.text());
   b.disabled = false;
 });

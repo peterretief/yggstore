@@ -200,6 +200,39 @@ func TestMarkLeaving(t *testing.T) {
 	}
 }
 
+// TestRemoveNode: an admin removes a down node for good; it leaves the
+// list, the list is pushed and repair is asked for a pass, and the admin
+// node can't be removed.
+func TestRemoveNode(t *testing.T) {
+	dir := t.TempDir()
+	admin := peers.Peer{Name: "desktop", Addr: "127.0.0.1:1", Admin: true}
+	mine := filepath.Join(dir, "peers.json")
+	peers.Write(mine, []peers.Peer{admin, {Name: "pi", Addr: "[200::2]:7400"}})
+	d := New(Config{PeersPath: mine, StubDir: dir, SelfID: "127.0.0.1", Client: client.New()})
+	kicked := 0
+	d.SetRepair(func() { kicked++ }, nil, nil)
+	d.poll(context.Background())
+	h := d.Handler()
+	send := func(body string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, post("/api/nodes/remove", strings.NewReader(body)))
+		return rec.Code
+	}
+	if code := send(`{"name": "nobody"}`); code != http.StatusNotFound {
+		t.Fatalf("removing an unknown node: %d", code)
+	}
+	if code := send(`{"name": "desktop"}`); code != http.StatusConflict {
+		t.Fatalf("removing the admin: %d", code)
+	}
+	if code := send(`{"name": "pi"}`); code != http.StatusNoContent {
+		t.Fatalf("remove: %d", code)
+	}
+	list, _ := peers.Load(mine)
+	if len(list) != 1 || list[0].Name != "desktop" || kicked != 1 {
+		t.Fatalf("after removing: %+v, kicked %d", list, kicked)
+	}
+}
+
 func TestMarkLeavingCountsMyShards(t *testing.T) {
 	states := []PeerState{{Name: "pi", Addr: "[200::2]:7400"}, {Name: "nas", Addr: "[200::3]:7400"}}
 	list := []peers.Peer{{Name: "pi", Addr: "[200::2]:7400", Leaving: true}, {Name: "nas", Addr: "[200::3]:7400"}}
