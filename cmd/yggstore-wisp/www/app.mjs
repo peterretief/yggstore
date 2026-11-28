@@ -12,12 +12,37 @@ const PEER = "tcp://192.0.2.1:14416";
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => { $(id).hidden = !on; };
+// The step being done shows how long it has taken, so a slow step
+// never looks like a page that has stopped.
+let ticking = null;
 function step(name, state, note = "") {
   const li = document.querySelector(`[data-step="${name}"]`);
   li.className = state;
-  li.querySelector("small").textContent = note;
+  const small = li.querySelector("small");
+  small.textContent = note;
+  clearInterval(ticking);
+  if (state === "doing") {
+    const t0 = Date.now();
+    ticking = setInterval(() => {
+      small.textContent = `${note ? note + " · " : ""}${Math.round((Date.now() - t0) / 1000)} s`;
+    }, 1000);
+  }
+}
+// A link that drops mid-request leaves the request waiting for ever:
+// give up after a while and try again, then say what failed.
+function within(ms, what, p) {
+  return Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what}: no answer in ${ms / 1000} s`)), ms))]);
+}
+async function retry(tries, what, fn) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); } catch (e) {
+      if (i >= tries) throw new Error(`${what} failed ${tries} times. Last: ${e.message}`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
 }
 function fail(err) {
+  clearInterval(ticking);
   show("failed");
   $("failwhy").textContent = String(err && err.stack || err);
   for (const li of document.querySelectorAll("li.doing")) li.className = "failed";
@@ -81,7 +106,7 @@ async function main() {
   const fwd = `127.0.0.1:${BOX.port}:[${BOX.addr}]:${BOX.port}`;
   await sh(`setsid /tmp/ys -useconffile /tmp/ygg.json -local-tcp ${fwd} > /tmp/ys.log 2>&1 < /dev/null &`);
   let log = "";
-  for (let i = 0; i < 60 && !/Connected (in|out)bound/.test(log); i++) {
+  for (let i = 0; i < 120 && !/Connected (in|out)bound/.test(log); i++) {
     await new Promise((r) => setTimeout(r, 500));
     log = (await sh("cat /tmp/ys.log")).stdout;
   }
@@ -95,10 +120,10 @@ async function main() {
   // vm.fetch puts there from the URL.
   step("box", "doing", BOX.name);
   const url = (path) => `http://[${BOX.addr}]:${BOX.port}${path}`;
-  const open = async () => {
+  const open = () => retry(4, "Reaching " + BOX.name, () => within(20000, BOX.name, (async () => {
     const r = await vm.fetch(url("/files"));
     return { status: r.status, html: await r.text() };
-  };
+  })()));
   let res = await open();
   step("box", "done", `${BOX.name} answered`);
   shell(sh);
@@ -108,16 +133,18 @@ async function main() {
   $("askbtn").onclick = async () => {
     $("askbtn").disabled = true;
     const body = new URLSearchParams({ name: $("devname").value, who: $("who").value });
-    await vm.fetch(url("/files/ask"), {
-      method: "POST", body: body.toString(),
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    });
+    try {
+      await retry(3, "Asking", () => within(20000, "Asking", vm.fetch(url("/files/ask"), {
+        method: "POST", body: body.toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      })));
+    } catch (e) { return fail(e); }
     show("asked");
     const start = Date.now();
     for (;;) {
       await new Promise((r) => setTimeout(r, 4000));
       $("askwait").textContent = `${Math.round((Date.now() - start) / 1000)} s`;
-      res = await open();
+      try { res = await open(); } catch { continue; } // keep waiting
       if (res.status === 200) { show("ask", false); return files(res.html); }
     }
   };
@@ -147,4 +174,13 @@ function shell(sh) {
   $("cmd").onkeydown = (e) => { if (e.key === "Enter") run(); };
 }
 
-main().catch(fail);
+// One tab per browser: tabs share this browser's device key, and two
+// copies of one device on the network take each other's answers.
+if (navigator.locks) {
+  navigator.locks.request("yggstore-tab", { ifAvailable: true }, (lock) => {
+    if (!lock) { show("twice"); return; }
+    return main().catch(fail).then(() => new Promise(() => {})); // held while the tab is open
+  });
+} else {
+  main().catch(fail);
+}
