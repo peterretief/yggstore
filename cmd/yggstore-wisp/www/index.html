@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yggstore in a tab</title>
+<style>
+:root { --bg:#f6f7f9; --panel:#fff; --ink:#1b1f24; --muted:#66707c; --line:#e3e6ea; --ok:#1f9d55; --bad:#c0392b; --accent:#2563eb; }
+@media (prefers-color-scheme: dark) { :root { --bg:#14171b; --panel:#1c2026; --ink:#e7eaee; --muted:#98a2ad; --line:#2c323a; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+main { max-width:52rem; margin:0 auto; padding:2rem 1rem 4rem; }
+h1 { font-size:1.5rem; margin:0 0 .25rem; }
+.sub { color:var(--muted); margin:0 0 1.5rem; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:1rem 1.25rem; margin-bottom:1rem; }
+h2 { font-size:1rem; margin:0 0 .5rem; }
+ol.steps { list-style:none; padding:0; margin:0; }
+ol.steps li { padding:.3rem 0 .3rem 1.6rem; position:relative; color:var(--muted); }
+ol.steps li::before { content:"○"; position:absolute; left:0; }
+ol.steps li.doing { color:var(--ink); } ol.steps li.doing::before { content:"◌"; color:var(--accent); }
+ol.steps li.done { color:var(--ink); } ol.steps li.done::before { content:"●"; color:var(--ok); }
+ol.steps li.failed { color:var(--bad); } ol.steps li.failed::before { content:"✕"; }
+ol.steps small { color:var(--muted); margin-left:.4rem; }
+code { font:13px ui-monospace, monospace; background:var(--bg); padding:.1rem .3rem; border-radius:4px; word-break:break-all; }
+input, button { font:inherit; padding:.45rem .7rem; border-radius:6px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+button:disabled { opacity:.5; cursor:default; }
+.row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin:.5rem 0; }
+.row input { flex:1; min-width:12rem; }
+iframe { width:100%; height:28rem; border:1px solid var(--line); border-radius:8px; background:#fff; }
+pre { font:12.5px/1.45 ui-monospace, monospace; background:#0f1215; color:#d6dde4; padding:.75rem; border-radius:8px; max-height:20rem; overflow:auto; white-space:pre-wrap; margin:.5rem 0 0; }
+[hidden] { display:none !important; }
+.note { color:var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>yggstore in a tab</h1>
+<p class="sub">A small Linux machine runs in this browser tab and joins your group as one of your devices. Nothing is installed on this computer.</p>
+
+<section id="nosupport" hidden>
+  <h2>This browser can't run it</h2>
+  <p id="nosupport-why"></p>
+  <p class="note">Try a recent Chrome or Edge.</p>
+</section>
+
+<section id="needtoken" hidden>
+  <h2>You need a link with a key</h2>
+  <p>Open this page with the link you were given (it ends with <code>#</code> and a key). The key stays in this browser; it is never sent to a server as part of the address.</p>
+</section>
+
+<section id="progress" hidden>
+  <h2>Starting</h2>
+  <ol class="steps" id="steps">
+    <li data-step="download">Download the machine <small></small></li>
+    <li data-step="boot">Start Linux <small></small></li>
+    <li data-step="ygg">Join the group's network <small></small></li>
+    <li data-step="box">Reach your box <small></small></li>
+  </ol>
+  <p id="device" hidden>This tab's device address: <code id="addr"></code></p>
+</section>
+
+<section id="ask" hidden>
+  <h2>Let this tab in</h2>
+  <p>The box opens your files only on your own devices. Ask, then press <b>Allow</b> on a device that opens your files already, or ask the box's owner.</p>
+  <div class="row">
+    <input id="devname" maxlength="60" value="browser tab" aria-label="Name this device">
+    <input id="who" maxlength="60" placeholder="Your name" aria-label="Your name">
+    <button id="askbtn">Ask to let it in</button>
+  </div>
+  <p id="asked" class="note" hidden>Asked. Waiting to be let in… <span id="askwait"></span></p>
+</section>
+
+<section id="files" hidden>
+  <h2>Your files</h2>
+  <p class="note">The box's page, fetched through this tab's own connection.</p>
+  <iframe id="filesframe" sandbox title="Your files"></iframe>
+</section>
+
+<section id="shell" hidden>
+  <h2>Inside the machine</h2>
+  <div class="row">
+    <input id="cmd" placeholder="a command, such as  uname -a" aria-label="Command">
+    <button id="run">Run</button>
+  </div>
+  <pre id="out"></pre>
+</section>
+
+<section id="failed" hidden>
+  <h2>It stopped</h2>
+  <pre id="failwhy"></pre>
+</section>
+</main>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

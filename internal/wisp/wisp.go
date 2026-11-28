@@ -60,6 +60,9 @@ type Server struct {
 	Port uint16
 	// Tokens says whether a token is let in.
 	Tokens func(token string) bool
+	// Pages, if set, answers everything but /wisp/: the page that boots a
+	// tab (static files, Range requests included, for the disk images).
+	Pages http.Handler
 	Logf   func(format string, args ...any)
 }
 
@@ -98,6 +101,15 @@ func (s *Server) port() uint16 {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rest, ok := strings.CutPrefix(r.URL.Path, "/wisp/")
+	if !ok && s.Pages != nil {
+		// Isolated, as the kernel's shared memory wants; and nothing
+		// from elsewhere.
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		s.Pages.ServeHTTP(w, r)
+		return
+	}
 	token, _, _ := strings.Cut(rest, "/")
 	if !ok || token == "" || s.Tokens == nil || !s.Tokens(token) {
 		http.Error(w, "not found", http.StatusNotFound)
