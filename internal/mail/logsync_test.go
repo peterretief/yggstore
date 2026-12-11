@@ -206,3 +206,28 @@ func TestUnfetchableMessageWaits(t *testing.T) {
 		t.Fatalf("missing: %v", st.Missing)
 	}
 }
+
+// Mail a web node takes and a device fetches from the log goes in its
+// domain's folder too, as mail the node collects does.
+func TestLogMailSortedByDomain(t *testing.T) {
+	me := identity(t)
+	ctx := context.Background()
+	group := groupOf(t, 4)
+	addrs, stores := webNodes(t, 1)
+	sealed, _ := Seal(me.Code(), []byte("Delivered-To: me@example.net\r\n"+sample))
+	m, _, _, err := files.PutReader(ctx, client.New(), bytes.NewReader(sealed), "mail", group, files.PutOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub, _ := manifest.Marshal(m)
+	change, _ := SealChange(me.Code(), Change{Op: "add", ID: m.FileID, Stub: stub})
+	stores[0].Record(ctx, maillog.BoxID(me.Code()), maillog.ByWeb, change)
+	box := &Box{Dir: t.TempDir(), ID: me}
+	box.SetDomainFolders([]string{"example.net"})
+	if _, err := syncer(box, addrs).Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := box.Read(m.FileID); err != nil || got.Folder != "example.net" {
+		t.Fatalf("in %q (%v)", got.Folder, err)
+	}
+}

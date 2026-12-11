@@ -124,17 +124,34 @@ node holds the key and the list of stubs.
   and opens them in the browser, the way `academy-test /lessons/` already
   serves members-only pages.
 
-### 5. Off localmail
+### 5. Off localmail, planning for it never coming back
 
-Each address on localmail moves to the group mail, as Peter's diode.co.za
-and nix64bit.com addresses did on 11 Dec: add it to the Worker, switch its
-Email Routing rule, move anything held, then copy its old mail from
-localmail once it's back (`.eml` export, imported as group mail). When
-the last address has moved, localmail's Postfix, Dovecot and MySQL stop;
-the box stays as a storage node and a web node for Tim's office.
+localmail went dark on 10 Dec. It is Peter's machine, at Tim's office,
+so the plan has two halves: move everything off it now as if it were
+gone, then fetch the machine, plug it in somewhere better, and make it
+an ordinary box (a web node in a third place, design 1).
 
-Tim's addresses (messagemate.co.za) move only with his OK, after a test
-on Windows.
+What still needs localmail (checked 11 Dec):
+
+| What | If it never comes back | Plan |
+|---|---|---|
+| Peter's mail at localmail.uk, peterretief.org, ngoacademy.co.za, gurdjieff.org.za and two nix64bit.com addresses | held, then lost after 7 days | into Peter's group mailbox now, a folder per domain, as diode.co.za and nix64bit.com went on 11 Dec |
+| Tim's people at messagemate.co.za (four mailboxes, a list address, the catch-all) | held from 10 Dec; the oldest expire on 17 Dec | Tim chooses by 15 Dec: forward to addresses they already read, or mailboxes on a box (webmail now, their mail program once the bridge runs on their machines, step 3 of mail-anywhere) |
+| Their old mail (MySQL on localmail) | only copy is on the machine, and in Outlook's local cache on their laptops | export to `.eml` from the machine; failing that, from Outlook (File › Export) |
+| Tim's outgoing mail (Postfix, then Cloudflare) | Outlook can't send | Outlook straight to Cloudflare's SMTP, with a token made for it |
+| The nix64bit.com website | down (530); no copy in YGGSITES | copy it off the machine into YGGSITES, publish on the group |
+| Tim's person on localmail (his two sites, his group address) | sites stay up (served from the group); his group mail can't be collected | move him to a box that's up (004) if the machine isn't back by then |
+| localmail's share of stored parts (2 of 10 for many items) | items still open (8 left), with less to spare | repair rebuilds them elsewhere; Remove the node only once it's clear it won't return to the group |
+| The old tunnel (hometunnel) and its DNS: ingest, mta-sts, mail., nextcloud., ssh., ygg.localmail.uk | dead names | delete once nothing uses them |
+
+Bringing the machine back somewhere better: everything it runs dials
+out (Cloudflare tunnel, Yggdrasil, Tailscale), so any internet line
+works; check first that its network isn't set to a fixed address on
+Tim's office network. Once it's up: read `~/netcheck/log` for why it
+went, export the mail, stop Postfix, Dovecot and MySQL, and keep it as a
+storage node and web node.
+
+Tim's addresses move only with his OK, after a test on Windows.
 
 ### 6. Outgoing mail
 

@@ -509,6 +509,12 @@ func (s *Sync) fetch(ctx context.Context, c Change) error {
 		folder = f
 	} else if c.Folder != "" && !strings.ContainsAny(c.Folder, "/\\:") && !strings.HasPrefix(c.Folder, ".") {
 		folder = c.Folder // a folder made on another device
+	} else if c.Folder == "" && !strings.HasPrefix(c.ID, "sent-") {
+		// New mail, as fileIncoming files it: in its domain's folder, if
+		// it has one.
+		if f := b.loadDomainFolders().folderFor(raw); f != "" {
+			folder = f
+		}
 	}
 	received := time.Now()
 	if c.Received != 0 {
