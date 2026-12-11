@@ -83,9 +83,26 @@ func TestChooseFrom(t *testing.T) {
 		{"a b@acme.com", "tommy@example.org", "", false},
 		{"x@acme.com\r\nBcc: y@z.com", "tommy@example.org", "", false},
 	} {
-		got, err := chooseFrom(c.want, c.group, own)
+		got, err := chooseFrom(c.want, c.group, own, "")
 		if (err == nil) != c.ok || got != c.got {
 			t.Errorf("%q: %q %v", c.want, got, err)
 		}
+	}
+}
+
+// Someone whose outside mail comes to their mailbox sends from that address,
+// and a reply from it is allowed.
+func TestChooseRoutedFrom(t *testing.T) {
+	if got, err := chooseFrom("", "", nil, "Tim@Example.net"); err != nil || got != "tim@example.net" {
+		t.Fatalf("no From: %q %v", got, err)
+	}
+	if got, err := chooseFrom("tim@example.net", "tim@withcare.co.za", nil, "tim@example.net"); err != nil || got != "tim@example.net" {
+		t.Fatalf("asked for it: %q %v", got, err)
+	}
+	if got, err := chooseFrom("", "tim@withcare.co.za", nil, "tim@example.net"); err != nil || got != "tim@withcare.co.za" {
+		t.Fatalf("group address first when they have one: %q %v", got, err)
+	}
+	if _, err := chooseFrom("alex@example.net", "", nil, "tim@example.net"); err == nil {
+		t.Fatal("sent as someone else")
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -33,8 +32,13 @@ type Box struct {
 	Dir string
 	ID  *share.Identity
 
-	mu    sync.Mutex
-	cache map[string]Summary // by ID; messages don't change
+	// Journal, if set, notes every change made here for the mailbox's log
+	// on the web nodes, which a Sync sends (see logsync.go).
+	Journal bool
+
+	mu      sync.Mutex
+	cache   map[string]Summary // by ID; messages don't change
+	foreign map[string]bool    // sealed messages beside it that its key doesn't open
 }
 
 // Summary is one message in a list.
@@ -84,38 +88,40 @@ var ErrNoMessage = errors.New("no such message")
 
 // List returns the mailbox, newest first.
 func (b *Box) List() ([]Summary, error) {
-	ents, err := os.ReadDir(b.Dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return []Summary{}, nil
-	} else if err != nil {
+	unlock := b.lock()
+	all, err := b.entries()
+	unlock()
+	if err != nil {
 		return nil, err
 	}
 	out := []Summary{}
-	for _, e := range ents {
-		id, ok := strings.CutSuffix(e.Name(), ".sealed")
-		if !ok || !validID.MatchString(id) {
-			continue
-		}
+	for _, e := range all {
 		b.mu.Lock()
-		s, ok := b.cache[id]
+		s, ok := b.cache[e.ID]
 		b.mu.Unlock()
 		if !ok {
-			m, err := b.Read(id)
+			var m Message
+			var err error
+			if raw, rerr := os.ReadFile(e.path); e.path != "" && rerr == nil {
+				m, err = Parse(raw)
+				m.ID = e.ID
+			} else {
+				m, err = b.Read(e.ID)
+			}
 			if err != nil {
-				s = Summary{ID: id, Error: err.Error()}
+				s = Summary{ID: e.ID, Error: err.Error()}
 			} else {
 				s = m.Summary
 				b.mu.Lock()
 				if b.cache == nil {
 					b.cache = map[string]Summary{}
 				}
-				b.cache[id] = s
+				b.cache[e.ID] = s
 				b.mu.Unlock()
 			}
 		}
-		if m, err := b.meta(id); err == nil { // folder and flags change; the rest doesn't
-			s.Folder, s.Flags = folderOf(m), m.Flags
-		}
+		// Folder and flags change; the rest doesn't.
+		s.Folder, s.Flags, s.Received, s.Sent = folderOf(e.Meta), e.Flags, e.Received, e.Sent
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Received > out[j].Received })
@@ -124,9 +130,19 @@ func (b *Box) List() ([]Summary, error) {
 
 // Raw returns a message as it arrived (an .eml file).
 func (b *Box) Raw(id string) ([]byte, error) {
-	if !validID.MatchString(id) {
+	if !validName.MatchString(id) {
 		return nil, ErrNoMessage
 	}
+	if l, ok := b.find(id); ok {
+		data, err := os.ReadFile(b.path(l))
+		if err == nil {
+			return data, nil
+		}
+		if l, ok = b.find(id); ok { // renamed meanwhile
+			return os.ReadFile(b.path(l))
+		}
+	}
+	// Not filed yet: open it where the node left it.
 	sealed, err := os.ReadFile(filepath.Join(b.Dir, id+".sealed"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNoMessage
@@ -147,9 +163,9 @@ func (b *Box) Read(id string) (Message, error) {
 	}
 	m, err := Parse(raw)
 	m.ID = id
-	var meta Meta
-	if data, err := os.ReadFile(filepath.Join(b.Dir, id+".json")); err == nil {
-		json.Unmarshal(data, &meta)
+	meta, merr := b.meta(id)
+	if merr != nil {
+		meta = b.readMeta(id)
 	}
 	m.Received, m.Sent, m.Folder, m.Flags = meta.Received, meta.Sent, folderOf(meta), meta.Flags
 	return m, err
@@ -173,21 +189,32 @@ func (b *Box) Attachment(id string, n int) (Attachment, []byte, error) {
 }
 
 // Refill fetches from the group the messages the mailbox has a stub for but
-// no copy of, as after recovery (which brings back only the stubs). It
-// returns how many it fetched; a message it couldn't fetch is tried again
-// next time.
+// no copy of, as after recovery (which brings back only the stubs and the
+// notes of each message's folder and flags), and files them where they
+// were. It returns how many it fetched; a message it couldn't fetch is
+// tried again next time.
 func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
-	ents, err := os.ReadDir(b.Dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	} else if err != nil {
-		return 0, err
+	stubs := map[string]string{} // ID: stub path
+	for _, dir := range []string{filepath.Join(b.Dir, metaDir), b.Dir} {
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if id, ok := strings.CutSuffix(e.Name(), ".ystub"); ok && validID.MatchString(id) {
+				if _, seen := stubs[id]; !seen {
+					stubs[id] = filepath.Join(dir, e.Name())
+				}
+			}
+		}
 	}
+	if len(stubs) == 0 {
+		return 0, nil
+	}
+	unlock := b.lock()
+	have := b.scan()
+	unlock()
 	n := 0
 	var firstErr error
-	for _, e := range ents {
-		id, ok := strings.CutSuffix(e.Name(), ".ystub")
-		if !ok || !validID.MatchString(id) {
+	for id, stubPath := range stubs {
+		if _, ok := have[id]; ok {
 			continue
 		}
 		sealed := filepath.Join(b.Dir, id+".sealed")
@@ -195,7 +222,7 @@ func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
 			continue
 		}
 		err := func() error {
-			m, err := files.ReadStub(filepath.Join(b.Dir, e.Name()))
+			m, err := files.ReadStub(stubPath)
 			if err != nil {
 				return err
 			}
@@ -209,6 +236,8 @@ func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
 			if !IsSealed(buf.Bytes()) {
 				return errors.New("not a sealed message")
 			}
+			// Beside the Maildir, to be filed with the key, into the folder
+			// and with the flags its notes give.
 			return atomicfile.Replace(sealed, buf.Bytes(), 0o600)
 		}()
 		if err != nil {
@@ -219,27 +248,40 @@ func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
 		}
 		n++
 	}
+	if n > 0 {
+		defer b.lock()()
+		b.fileIncoming()
+	}
 	return n, firstErr
 }
 
 // Delete removes a message from the mailbox and its copy from the group.
 func (b *Box) Delete(ctx context.Context, c client.Client, id string) error {
-	if !validID.MatchString(id) {
+	if !validName.MatchString(id) {
 		return ErrNoMessage
 	}
-	stub := filepath.Join(b.Dir, id+".ystub")
-	if _, err := os.Stat(stub); err == nil {
-		if _, res, err := files.DeleteStub(ctx, c, stub); err != nil {
-			return err
-		} else if res.Err() != nil {
-			return res.Err()
+	for _, stub := range []string{b.metaPath(id, ".ystub"), filepath.Join(b.Dir, id+".ystub")} {
+		if _, err := os.Stat(stub); err == nil {
+			if _, res, err := files.DeleteStub(ctx, c, stub); err != nil {
+				return err
+			} else if res.Err() != nil {
+				return res.Err()
+			}
 		}
 	}
-	for _, ext := range []string{".sealed", ".json", ".ystub"} {
-		if err := os.Remove(filepath.Join(b.Dir, id+ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	defer b.lock()()
+	if l, ok := b.find(id); ok {
+		if err := os.Remove(b.path(l)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
+	for _, p := range []string{b.metaPath(id, ".json"), b.metaPath(id, ".ystub"),
+		filepath.Join(b.Dir, id+".sealed"), filepath.Join(b.Dir, id+".json"), filepath.Join(b.Dir, id+".ystub")} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	b.note(Change{Op: "del", ID: id})
 	b.mu.Lock()
 	delete(b.cache, id)
 	b.mu.Unlock()

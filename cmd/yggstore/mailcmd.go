@@ -28,6 +28,8 @@ const mailUsage = `yggstore mail: the group's email (see docs/mail.md)
 
   yggstore mail address ADDRESS   set your address; prints your entries for the mail
                                   Worker's MAILBOXES and the web nodes' -mail-out file
+  yggstore mail domain-folders [DOMAIN...]   keep each domain's mail in a folder of its
+                                  own, named after it (no DOMAIN: show them; "-": none)
   yggstore mail token   FILE      make the Worker's token (if FILE is missing) and print it
   yggstore mail relay   FILE      make a -mail-out file to fill in (if FILE is missing)
   yggstore mail list              your mailbox, newest first
@@ -74,6 +76,23 @@ func cmdMail(ctx context.Context, args []string) error {
 	}
 
 	switch sub {
+	case "domain-folders":
+		b := &mail.Box{Dir: *boxDir}
+		if fs.NArg() > 0 {
+			domains := fs.Args()
+			if len(domains) == 1 && domains[0] == "-" {
+				domains = nil
+			}
+			if err := b.SetDomainFolders(domains); err != nil {
+				return err
+			}
+		}
+		if ds := b.DomainFolders(); len(ds) > 0 {
+			fmt.Printf("Each in a folder of its own (mail already in the Inbox moves within a minute):\n  %s\n", strings.Join(ds, "\n  "))
+		} else {
+			fmt.Println("All mail comes into the Inbox.")
+		}
+		return nil
 	case "address":
 		if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "@") {
 			return errors.New("usage: yggstore mail address you@example.org")

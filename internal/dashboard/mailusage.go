@@ -2,10 +2,10 @@ package dashboard
 
 import (
 	_ "embed"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,42 +43,31 @@ type mailboxUsage struct {
 // countMail reads a mailbox's notes; ok is false if there's no mailbox.
 func countMail(dir string, now time.Time) (mailboxUsage, bool) {
 	var m mailboxUsage
-	ents, err := os.ReadDir(dir)
+	if _, err := os.Stat(dir); err != nil {
+		return m, false
+	}
+	entries, err := (&mail.Box{Dir: dir}).Entries()
 	if err != nil {
 		return m, false
 	}
 	weekAgo := now.Add(-mailWeek).UnixMilli()
-	for _, e := range ents {
-		id, ok := strings.CutSuffix(e.Name(), ".sealed")
-		if !ok {
-			continue
-		}
-		if fi, err := e.Info(); err == nil {
-			m.Bytes += fi.Size()
-		}
-		var meta mail.Meta
-		if b, err := os.ReadFile(filepath.Join(dir, id+".json")); err == nil {
-			json.Unmarshal(b, &meta)
-		}
+	for _, e := range entries {
+		m.Bytes += e.Size
 		m.Total++
-		if meta.Sent {
-			if meta.Received >= weekAgo {
+		if e.Sent {
+			if e.Received >= weekAgo {
 				m.OutWeek++
 			}
-			m.LastOut = max(m.LastOut, meta.Received)
+			m.LastOut = max(m.LastOut, e.Received)
 			continue
 		}
-		if meta.Received >= weekAgo {
+		if e.Received >= weekAgo {
 			m.InWeek++
 		}
-		m.LastIn = max(m.LastIn, meta.Received)
-		if meta.Folder == "" || meta.Folder == mail.Inbox {
+		m.LastIn = max(m.LastIn, e.Received)
+		if e.Folder == "" || e.Folder == mail.Inbox {
 			m.Inbox++
-			seen := false
-			for _, f := range meta.Flags {
-				seen = seen || f == `\Seen`
-			}
-			if !seen {
+			if !slices.Contains(e.Flags, `\Seen`) {
 				m.Unread++
 			}
 		}

@@ -257,7 +257,7 @@ func TestMailReachesTheRecipient(t *testing.T) {
 		t.Fatalf("attachment: %+v %q %v", a, data, err)
 	}
 	// The mailbox's own copy in the group can rebuild the message.
-	own, err := files.ReadStub(filepath.Join(home.Box, got[0].ID+".ystub"))
+	own, err := files.ReadStub(filepath.Join(home.Box, ".yggstore", got[0].ID+".ystub"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestRefillFromStubs(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := box.Read(id)
-	os.Remove(filepath.Join(box.Dir, id+".sealed"))
+	os.RemoveAll(filepath.Join(box.Dir, Sent)) // the Maildir copy goes; the notes stay
 	if got, _ := (&Box{Dir: box.Dir, ID: me}).List(); len(got) != 0 {
 		t.Fatalf("listed without its copy: %v", got)
 	}

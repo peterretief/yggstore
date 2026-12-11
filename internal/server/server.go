@@ -119,6 +119,12 @@ type Options struct {
 	SiteData interface {
 		Serve(w http.ResponseWriter, r *http.Request, caller string) bool
 	}
+	// MailLog, if set (on a web node), keeps mailboxes' logs with the
+	// other web nodes and gives them to members (/v1/mail-log/…; see
+	// package maillog).
+	MailLog interface {
+		Serve(w http.ResponseWriter, r *http.Request, caller string) bool
+	}
 	// Version is the node's yggstore, reported in its info.
 	Version string
 }
@@ -227,6 +233,9 @@ func Handler(store localstore.Store, opts Options) http.Handler {
 			return
 		}
 		if opts.SiteData != nil && opts.SiteData.Serve(w, r, caller) {
+			return
+		}
+		if opts.MailLog != nil && opts.MailLog.Serve(w, r, caller) {
 			return
 		}
 		switch {

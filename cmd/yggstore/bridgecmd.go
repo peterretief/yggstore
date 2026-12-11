@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
+	"sync"
 	"time"
 
 	"github.com/peterretief/yggstore/internal/client"
@@ -61,4 +63,31 @@ func startMailBridge(ctx context.Context, d *dashboard.Dashboard, peersPath, pwP
 			}
 		}()
 	}
+}
+
+// startMailSync keeps the dashboard's mailbox in step with its log on the
+// web nodes (docs/mail-anywhere.md, step 2): changes made here go to the
+// log, and mail the web nodes took, or changes made on the owner's other
+// devices, come from it.
+func startMailSync(ctx context.Context, d *dashboard.Dashboard, peersPath string) {
+	box, err := d.MailBox()
+	if err != nil || box.ID == nil {
+		return
+	}
+	var mu sync.Mutex
+	var nodes []string
+	var at time.Time
+	s := &mail.Sync{Box: box, HTTP: &http.Client{Timeout: time.Minute}, Client: client.New(), Logf: log.Printf,
+		WebNodes: func(ctx context.Context) []string {
+			mu.Lock()
+			defer mu.Unlock()
+			if at.IsZero() || time.Since(at) > 5*time.Minute {
+				if found := webNodes(ctx, client.New(), peersPath); len(found) > 0 {
+					nodes, at = found, time.Now()
+				}
+			}
+			return append([]string(nil), nodes...)
+		}}
+	log.Printf("mail: keeping the mailbox in step with its log on the web nodes")
+	go s.Run(ctx, 30*time.Second)
 }

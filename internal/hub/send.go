@@ -52,8 +52,15 @@ var sendLocal = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,63}$`)
 // chooseFrom is the address a message goes from: want, if it's at one of
 // their own domains, or their address in the group. Nobody sends as anyone
 // else: the box decides, whatever the page asks for.
-func chooseFrom(want, group string, own []string) (string, error) {
+//
+// routed is the address the group's mail Worker brings to their mailbox
+// (Box.Address), such as tim@example.net: they may send from it too, so a
+// reply goes from the address the mail came to.
+func chooseFrom(want, group string, own []string, routed string) (string, error) {
 	want = strings.ToLower(strings.TrimSpace(want))
+	if routed = strings.ToLower(strings.TrimSpace(routed)); routed != "" && (want == routed || want == "" && group == "") {
+		return routed, nil
+	}
 	if want == "" || want == group {
 		if group == "" {
 			return "", errors.New("Say which address it's from.")
@@ -62,7 +69,7 @@ func chooseFrom(want, group string, own []string) (string, error) {
 	}
 	local, domain, ok := strings.Cut(want, "@")
 	if !ok || !sendLocal.MatchString(local) || !slices.Contains(own, domain) {
-		return "", fmt.Errorf("You can send from %s, or any address at your own domain.", strings.TrimSpace(group+" "+strings.Join(own, " ")))
+		return "", fmt.Errorf("You can send from %s, or any address at your own domain.", strings.TrimSpace(group+" "+routed+" "+strings.Join(own, " ")))
 	}
 	return want, nil
 }

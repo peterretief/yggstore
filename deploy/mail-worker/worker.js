@@ -11,6 +11,9 @@
 //                 has given (asked of a web node) before the catch-all.
 //   INGEST_URL    https://NAME/_yggstore/mail, NAME routed to the web nodes
 //   INGEST_TOKEN  secret; the web nodes' -mail-in token file holds the same
+//   HELD          optional KV namespace: when no web node takes a message it
+//                 is kept there, still sealed, and retried every few minutes
+//                 (cron trigger) for HOLD_DAYS (default 7)
 
 export default {
   async email(message, env) {
@@ -27,16 +30,82 @@ export default {
       `Delivered-To: ${clean(to)}\r\nReturn-Path: <${clean(message.from)}>\r\n`,
     );
     const sealed = await seal(box.code, concat(added, raw));
-    const res = await fetch(`${env.INGEST_URL}?node=${encodeURIComponent(box.node)}`, {
+    const { result, detail } = await post(env, box.node, box.code, sealed);
+    if (result === "ok") return;
+    if (result === "refused" || !env.HELD) throw new Error(detail);
+    // No web node could take it: keep it (sealed, so only the recipient can
+    // read it) and try again from the scheduled run, for HOLD_DAYS.
+    const since = Date.now();
+    const key = `held/${String(since).padStart(15, "0")}-${crypto.randomUUID()}`;
+    await env.HELD.put(key, sealed, {
+      expiration: Math.floor(since / 1000) + holdDays(env) * 86400,
+      metadata: { node: box.node, code: box.code, since, error: detail.slice(0, 200) },
+    });
+    console.log(`[HELD] for ${box.node}: ${detail}; kept as ${key}`);
+  },
+
+  // Every few minutes: deliver held messages, oldest first. Stops at the
+  // first one no web node takes, so the rest wait for the next run.
+  async scheduled(event, env) {
+    if (!env.HELD) return;
+    let cursor;
+    do {
+      const list = await env.HELD.list({ prefix: "held/", cursor });
+      for (const k of list.keys) {
+        const sealed = await env.HELD.get(k.name, "arrayBuffer");
+        if (sealed === null) continue;
+        const { result, detail } = await post(env, k.metadata.node, k.metadata.code, sealed);
+        if (result === "ok") {
+          await env.HELD.delete(k.name);
+          console.log(`[OK] delivered ${k.name}, ${Math.round((Date.now() - k.metadata.since) / 60000)} min late`);
+          continue;
+        }
+        console.log(`[HELD] ${k.name} still waiting: ${detail}`);
+        if (result === "down") return;
+      }
+      cursor = list.list_complete ? undefined : list.cursor;
+    } while (cursor);
+  },
+
+  // A quick look: how many messages are waiting for a web node.
+  async fetch(request, env) {
+    if (!env.HELD) return new Response("no holding store\n");
+    let n = 0, cursor;
+    do {
+      const list = await env.HELD.list({ prefix: "held/", cursor });
+      n += list.keys.length;
+      cursor = list.list_complete ? undefined : list.cursor;
+    } while (cursor);
+    return new Response(`${n} message(s) waiting for a web node\n`);
+  },
+};
+
+// post hands a sealed message to a web node: ok, refused (a web node said
+// no, so holding it won't help) or down (none answered, or the tunnel had
+// no web node behind it).
+// code, the sharing code it's sealed for, lets the web node add it to the
+// mailbox's log too (package maillog); older web nodes ignore it.
+async function post(env, node, code, sealed) {
+  let res;
+  try {
+    const q = `node=${encodeURIComponent(node)}` + (code ? `&code=${encodeURIComponent(code)}` : "");
+    res = await fetch(`${env.INGEST_URL}?${q}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${env.INGEST_TOKEN}`, "Content-Type": "application/octet-stream" },
       body: sealed,
     });
-    if (!res.ok) {
-      throw new Error(`web node answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    }
-  },
-};
+  } catch (e) {
+    return { result: "down", detail: `no web node answered: ${e.message}` };
+  }
+  if (res.ok) return { result: "ok", detail: "" };
+  const detail = `web node answered ${res.status}: ${(await res.text()).slice(0, 200)}`;
+  if (res.status >= 500 || res.status === 404 || res.status === 429) return { result: "down", detail };
+  return { result: "refused", detail };
+}
+
+function holdDays(env) {
+  return Number(env.HOLD_DAYS) > 0 ? Number(env.HOLD_DAYS) : 7;
+}
 
 // lookup asks a web node whose address this is, from the group's names:
 // {node, code}, or undefined if it is no one's. A web node that can't be

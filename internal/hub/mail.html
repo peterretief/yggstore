@@ -164,12 +164,12 @@ function compose(m) {
   const own = st.own_domains || [], to = m ? (m.to.match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0].toLowerCase() : "";
   $("wFrom").hidden = !own.length;
   const picked = own.includes(dom) ? dom : own[0];
-  $("wFrom").value = own.some(d => to.endsWith("@" + d)) ? to : (dom && !own.includes(dom) ? st.address : picked ? "info@" + picked : st.address);
+  $("wFrom").value = st.routed && to === st.routed ? st.routed : own.some(d => to.endsWith("@" + d)) ? to : (dom && !own.includes(dom) ? st.address : picked ? "info@" + picked : st.address);
   $("wTo").value = m ? (m.reply_to || m.from) : "";
   $("wSub").value = m ? (/^re:/i.test(m.subject || "") ? m.subject : "Re: " + (m.subject || "")) : "";
   $("wText").value = m ? "\n\n" + `On ${when(m.received)}, ${m.from} wrote:\n` + (m.text || "").split("\n").map(l => "> " + l).join("\n") : "";
   $("wErr").textContent = "";
-  $("limits").textContent = (own.length ? "From your address, or any address at " + own.join(" or ") : "From " + st.address) + (st.trial ? ". A message goes to at most 5 people, and 20 people a day in all." : ".");
+  $("limits").textContent = (own.length ? "From your address, or any address at " + own.join(" or ") : "From " + st.address + (st.routed && st.routed !== st.address ? " or " + st.routed : "")) + (st.trial ? ". A message goes to at most 5 people, and 20 people a day in all." : ".");
   $("compose").hidden = false;
   (m ? $("wText") : $("wTo")).focus();
   if (m) $("wText").setSelectionRange(0, 0);

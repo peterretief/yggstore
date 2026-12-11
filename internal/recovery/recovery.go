@@ -694,11 +694,13 @@ var homeKeep = map[string]bool{
 }
 
 // HomeKeep is what of ~/.yggstore goes into the copy. Mail goes in as its
-// stubs (each message is stored in the group) and its folders and flags,
-// not the copies of the messages: the mailbox fetches those back.
+// stubs (each message is stored in the group), its notes of each message's
+// folder and flags, and its folder lists, not the messages themselves (the
+// Maildir's .eml files, or sealed copies not yet filed): the mailbox
+// fetches those back.
 func HomeKeep(rel string, dir bool) bool {
 	top, _, _ := strings.Cut(rel, "/")
-	if top == "mail" && strings.HasSuffix(rel, ".sealed") {
+	if top == "mail" && (strings.HasSuffix(rel, ".sealed") || !dir && isMaildirMessage(rel)) {
 		return false
 	}
 	// The recovery key goes too, so the next place keeps the same link
@@ -707,4 +709,18 @@ func HomeKeep(rel string, dir bool) bool {
 		return rel == "recovery" || rel == "recovery/key.json"
 	}
 	return homeKeep[top]
+}
+
+// isMaildirMessage is whether a path is a message in a Maildir: a file in
+// a cur, new or tmp folder.
+func isMaildirMessage(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 3 {
+		return false
+	}
+	switch parts[len(parts)-2] {
+	case "cur", "new", "tmp":
+		return true
+	}
+	return false
 }

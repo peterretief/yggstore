@@ -20,6 +20,7 @@ import (
 	"github.com/peterretief/yggstore/internal/atomicfile"
 	"github.com/peterretief/yggstore/internal/client"
 	"github.com/peterretief/yggstore/internal/files"
+	"github.com/peterretief/yggstore/internal/maillog"
 	"github.com/peterretief/yggstore/internal/manifest"
 	"github.com/peterretief/yggstore/internal/msg"
 	"github.com/peterretief/yggstore/internal/peers"
@@ -64,6 +65,11 @@ type Node struct {
 	Peers  func() []peers.Peer
 	Client client.Client
 	Log    func(string, ...any)
+	// Record, if set (on a web node), adds a change to a mailbox's log on
+	// the web nodes (package maillog): each message taken is added there,
+	// sealed for its owner, so their mailbox is whole while their node is
+	// off.
+	Record func(ctx context.Context, box string, data []byte) error
 
 	mu        sync.Mutex
 	st        state
@@ -199,7 +205,7 @@ func (n *Node) handle(s msg.Stored) {
 			n.logf("mail: ignoring a bad notice from %s", s.From)
 			return
 		}
-		if _, err := os.Stat(n.boxPath(no.ID, ".ystub")); err == nil && n.Box != "" {
+		if n.collected(no.ID) && n.Box != "" {
 			n.st.Todo[no.ID] = &notice{ID: no.ID, From: s.From, Error: "done"} // collected before; just confirm
 			return
 		}
@@ -213,6 +219,17 @@ func (n *Node) handle(s msg.Stored) {
 }
 
 func (n *Node) boxPath(id, ext string) string { return filepath.Join(n.Box, id+ext) }
+
+// collected is whether the mailbox has a message: its stub is written
+// last, beside it until the mailbox files it, then in .yggstore.
+func (n *Node) collected(id string) bool {
+	for _, p := range []string{n.boxPath(id, ".ystub"), filepath.Join(n.Box, metaDir, id+".ystub")} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 // appFor is the app on this machine a sealed message is for: its folder,
 // or "" if it's for none of them.
@@ -445,13 +462,13 @@ func (n *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
 		return
 	}
-	node := r.URL.Query().Get("node")
+	node, code := r.URL.Query().Get("node"), r.URL.Query().Get("code")
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxSize))
 	if err != nil {
 		http.Error(w, "message too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	id, err := n.Take(r.Context(), node, data)
+	id, err := n.take(r.Context(), node, code, data, "")
 	var bad badRequest
 	switch {
 	case errors.As(err, &bad):
@@ -510,12 +527,14 @@ func (n *Node) lookup(w http.ResponseWriter, r *http.Request) {
 // that node, which collects it into its owner's mailbox. It returns once
 // both are done, so a caller told of an error can have the sender retry.
 func (n *Node) Take(ctx context.Context, node string, data []byte) (string, error) {
-	return n.take(ctx, node, data, "")
+	return n.take(ctx, node, "", data, "")
 }
 
-// take is Take, with the sender's address when a member sent it through the
-// group's own mail (so not from the Worker, which anyone can write to).
-func (n *Node) take(ctx context.Context, node string, data []byte, inGroup string) (string, error) {
+// take is Take, with the sharing code the message is sealed for, if known
+// (for the mailbox's log), and the sender's address when a member sent it
+// through the group's own mail (so not from the Worker, which anyone can
+// write to).
+func (n *Node) take(ctx context.Context, node, code string, data []byte, inGroup string) (string, error) {
 	member := false
 	for _, p := range n.Peers() {
 		if p.IP() == node && !p.Gateway {
@@ -558,5 +577,18 @@ func (n *Node) take(ctx context.Context, node string, data []byte, inGroup strin
 	n.save()
 	n.logf("mail: took %s for %s (%d bytes)", no.ID, node, len(data))
 	n.poke()
+	if code != "" && n.Record != nil {
+		// In the mailbox's log too. The notice above is how the owner's
+		// node collects it; this is how any of their devices finds it.
+		go func() {
+			change, err := SealChange(code, Change{Op: "add", ID: no.ID, Stub: stub, Received: no.Received, InGroup: inGroup})
+			if err == nil {
+				err = n.Record(context.WithoutCancel(ctx), maillog.BoxID(code), change)
+			}
+			if err != nil {
+				n.logf("mail: adding %s to its mailbox's log: %v", no.ID, err)
+			}
+		}()
+	}
 	return no.ID, nil
 }

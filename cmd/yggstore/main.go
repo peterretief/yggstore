@@ -27,6 +27,7 @@ import (
 	"github.com/peterretief/yggstore/internal/light"
 	"github.com/peterretief/yggstore/internal/localstore"
 	"github.com/peterretief/yggstore/internal/mail"
+	"github.com/peterretief/yggstore/internal/maillog"
 	"github.com/peterretief/yggstore/internal/mailbridge"
 	"github.com/peterretief/yggstore/internal/member"
 	"github.com/peterretief/yggstore/internal/mesh"
@@ -393,6 +394,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	var work *workhere.Store
 	var signin *light.Store
 	var siteWeb *site.Web
+	var mailLog *maillog.Store
 	if *webAddr != "" {
 		work = &workhere.Store{Dir: filepath.Join(*dataDir, "work"), Client: &http.Client{Timeout: 5 * time.Minute}, Log: log.Printf,
 			Shards: client.New(), Online: func(ctx context.Context) ([]peers.Peer, error) { return onlinePeers(ctx, *peersPath) },
@@ -424,6 +426,23 @@ func cmdServe(ctx context.Context, args []string) error {
 			Self: *name, DataClient: &http.Client{Timeout: 30 * time.Second},
 			Others: func(ctx context.Context) []string { return webNodes(ctx, client.New(), *peersPath) }}
 		siteWeb = web
+		// Mailboxes' logs, kept on every web node (package maillog).
+		mailLog = &maillog.Store{Dir: filepath.Join(*dataDir, "mail-log"), Self: ip.String(),
+			Others: func(ctx context.Context) []string { return webNodes(ctx, client.New(), *peersPath) },
+			Member: func(ip string) bool {
+				for _, p := range live.List() {
+					if p.IP() == ip {
+						return true
+					}
+				}
+				return false
+			},
+			Client: &http.Client{Timeout: 30 * time.Second}, Logf: log.Printf}
+		go mailLog.Run(ctx)
+		mailNode.Record = func(ctx context.Context, box string, data []byte) error {
+			_, err := mailLog.Record(ctx, box, maillog.ByWeb, data)
+			return err
+		}
 		if mailNode.Token != "" {
 			web.Mail = mailNode
 		}
@@ -511,6 +530,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	handler := server.Handler(store, server.Options{
 		Name: *name, NodeID: ip.String(), Transport: t, Peers: live, Customers: *customers, Messages: engine, Mesh: meshStatus, Web: webStatus,
 		MailOut: mailOutHandler(relay), Work: workOpt(work), Light: lightOpt(signin), SiteData: siteData, Version: versionString(), Member: memberLogin,
+		MailLog: mailLogOpt(mailLog),
 		LocalApp: &site.LocalRelay{Apps: site.LocalApps{Path: localAppsPath()}, Self: ip.String(), Log: log.Printf,
 			IsWebNode: knownWeb.Is},
 		Join: func(caller string, req invite.Request) (invite.Response, error) {
@@ -832,6 +852,9 @@ func cmdDashboard(ctx context.Context, args []string) error {
 	}
 	d := dashboard.New(cfg)
 	go d.Run(ctx)
+	// runs lists what this process does besides the page, so the log says
+	// what stopping it stops (it's easy to take for "just the admin page").
+	runs := []string{"repairs and lease renewals for the group's pieces"}
 	if own != nil {
 		own.Default = d.DefaultSite
 		ssrv := &http.Server{Addr: net.JoinHostPort(selfID, strconv.Itoa(*sitePort)), Handler: own, ReadHeaderTimeout: 10 * time.Second}
@@ -847,6 +870,7 @@ func cmdDashboard(ctx context.Context, args []string) error {
 		}()
 	}
 	if w != nil {
+		runs = append(runs, "uploads and restores for "+absStubs)
 		w.SetEvent(d.Event)
 		w.SetHold(d.Holding)
 		go func() {
@@ -857,6 +881,18 @@ func cmdDashboard(ctx context.Context, args []string) error {
 	}
 	if *imapAddr != "" || *smtpAddr != "" {
 		startMailBridge(ctx, d, *peersPath, *bridgePw, *imapAddr, *smtpAddr)
+		var on []string
+		if *imapAddr != "" {
+			on = append(on, "IMAP "+*imapAddr)
+		}
+		if *smtpAddr != "" {
+			on = append(on, "SMTP "+*smtpAddr)
+		}
+		runs = append(runs, "the mail bridge for your mail program ("+strings.Join(on, ", ")+")")
+	}
+	startMailSync(ctx, d, *peersPath)
+	if own != nil {
+		runs = append(runs, "this box's website on "+cfg.SiteURL)
 	}
 	{
 		history := ""
@@ -886,6 +922,7 @@ func cmdDashboard(ctx context.Context, args []string) error {
 		log.Printf("dashboard also on http://%s for the devices in %s, and http://%s.local:%s on the LAN",
 			net.JoinHostPort(cfg.YggAddr, port), *devicesPath, hostname(), port)
 	}
+	log.Printf("this dashboard also runs: %s. Stopping it stops these too.", strings.Join(runs, "; "))
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}
@@ -1000,6 +1037,15 @@ func mailOutHandler(r *mail.Relay) interface {
 
 // workOpt is the node's recovery records, if it is a web node: a nil
 // *workhere.Store would be a non-nil interface.
+func mailLogOpt(s *maillog.Store) interface {
+	Serve(http.ResponseWriter, *http.Request, string) bool
+} {
+	if s == nil {
+		return nil
+	}
+	return s
+}
+
 func lightOpt(s *light.Store) interface {
 	Serve(http.ResponseWriter, *http.Request, string) bool
 } {

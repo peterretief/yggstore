@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	netmail "net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,10 @@ type sitePageState struct {
 	// which only the group's people can write to, and which writes only
 	// to them.
 	Local bool `json:"local,omitempty"`
+	// Routed is the address their mail comes to from outside, through the
+	// group's mail Worker (tim@example.net, say), if they have one: they
+	// can send from it too.
+	Routed string `json:"routed,omitempty"`
 }
 
 // localAddress is a person's local address on this box (peers.LocalAddress).
@@ -131,8 +136,12 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 					out.Site = &s
 				}
 			}
+			out.Routed = routedAddress(box)
 			if !hasAddress && len(ownDomains(list, ps.cfg.Self, p.Name)) == 0 {
 				out.Address, out.Local = localAddress(list, ps.cfg.Self, p.Name), true
+				if out.Routed != "" {
+					out.Address, out.Local = out.Routed, false
+				}
 			}
 			out.SiteNames = ps.SiteNames(p)
 			out.OwnDomains, out.Folders = ownDomains(list, ps.cfg.Self, p.Name), box.Folders()
@@ -195,10 +204,10 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 		group := ""
 		if hasAddress {
 			group = peers.MailAddress(pn.Name)
-		} else if len(ownDomains(list, ps.cfg.Self, p.Name)) == 0 {
+		} else if len(ownDomains(list, ps.cfg.Self, p.Name)) == 0 && routedAddress(box) == "" {
 			group = localAddress(list, ps.cfg.Self, p.Name) // only to the group's people
 		}
-		sendFrom, err := chooseFrom(req.From, group, ownDomains(list, ps.cfg.Self, p.Name))
+		sendFrom, err := chooseFrom(req.From, group, ownDomains(list, ps.cfg.Self, p.Name), routedAddress(box))
 		if err != nil {
 			fail(err)
 			return
@@ -277,4 +286,14 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 		f.u.cfg.Logf("hub: %s: %s on their website page", p.Name, op)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// routedAddress is the outside address a person's mailbox is set to receive
+// (yggstore mail address), if it is a plain address.
+func routedAddress(box *mail.Box) string {
+	a := strings.ToLower(box.Address())
+	if _, err := netmail.ParseAddress(a); err != nil || strings.ContainsAny(a, " <>") {
+		return ""
+	}
+	return a
 }

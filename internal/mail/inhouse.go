@@ -40,7 +40,7 @@ func (n *Node) DeliverInHouse(ctx context.Context, from, to string, raw []byte) 
 	if err != nil {
 		return true, fmt.Errorf("sealing for %s: %w", to, err)
 	}
-	if _, err := n.take(ctx, p.IP(), sealed, strings.ToLower(from)); err != nil {
+	if _, err := n.take(ctx, p.IP(), holder.Code, sealed, strings.ToLower(from)); err != nil {
 		return true, err
 	}
 	return true, nil
