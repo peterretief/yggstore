@@ -150,6 +150,20 @@ It shows which nodes answer, and for each file whether every shard is there
 **Verify** spends a challenge per shard. It listens on this machine only,
 unless you open it to your own devices ([remote dashboard](remote-dashboard.md)).
 
+The dashboard is more than the page. While it runs it also does:
+
+- **repairs and lease renewals**: rebuilds pieces held by a node that's been
+  down for a while, and keeps the group's pieces from expiring
+  ([repair](repair.md), [leases](leases.md));
+- **the mail bridge**: IMAP on 127.0.0.1:2143 and SMTP on 127.0.0.1:2587, which
+  your mail program uses ([mail](mail.md)); off with `-imap "" -smtp ""`;
+- **uploads and restores** for your files folder (`-outfiles`);
+- **this box's website** on Yggdrasil, if it has one.
+
+Stopping the dashboard stops all of these: your mail program then can't find
+your address, and files you drop in don't get stored. Its log lists what it
+runs when it starts (`journalctl --user -u yggstore-dashboard`).
+
 `scripts/local-demo.sh` runs six nodes on one machine, stores a file, stops
 two and restores it. Tests: `go test -race ./...`
 

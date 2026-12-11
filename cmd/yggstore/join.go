@@ -153,7 +153,7 @@ func cmdJoin(ctx context.Context, args []string) error {
 		install := func() error {
 			return installUnits(map[string]string{
 				nodeUnit: unit("yggstore node ("+inv.Group+")", node),
-				dashUnit: unit("yggstore dashboard on http://"+dashListen, dash),
+				dashUnit: unit("yggstore dashboard on http://"+dashListen+": also mail, uploads and repairs", dash),
 			})
 		}
 		if runtime.GOOS == "darwin" {
