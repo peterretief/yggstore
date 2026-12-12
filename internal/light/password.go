@@ -224,3 +224,89 @@ func (rl *Relay) passwordSignIn(w http.ResponseWriter, r *http.Request, host, on
 	}
 	jsonOK(w, answer)
 }
+
+// ChangeRequest is what the change-password page sends: the password they
+// sign in with now, and the one to use from now on.
+type ChangeRequest struct {
+	Password string `json:"password"`
+	New      string `json:"new"`
+}
+
+// person is box's person called name, as the box last said.
+func (s *Store) person(box, name string) (Person, bool) {
+	s.lock()
+	defer s.mu.Unlock()
+	for _, p := range s.st.Boxes[box] {
+		if strings.EqualFold(p.Name, name) {
+			return p, true
+		}
+	}
+	return Person{}, false
+}
+
+// changePassword lets someone signed in change their password: the one
+// they have now, then their new one, which their box must take first.
+// Every session started with the old one ends (allowedLocked); this
+// browser gets a new one.
+func (rl *Relay) changePassword(w http.ResponseWriter, r *http.Request, host string, ss Session) {
+	var req ChangeRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req) != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	now := time.Now()
+	ip := r.Header.Get("CF-Connecting-IP")
+	if ip == "" {
+		ip = hostOnly(r.RemoteAddr)
+	}
+	if rl.tooMany(ip, now) {
+		http.Error(w, "Too many tries from here. Wait a few minutes, then try again.", http.StatusTooManyRequests)
+		return
+	}
+	p, ok := rl.Signin.person(ss.Box, ss.Person)
+	if !ok || p.Password == nil {
+		http.Error(w, "You sign in with a passkey, so there's no password to change.", http.StatusConflict)
+		return
+	}
+	who := failsKey(ss.Box, p.Name)
+	if fl := rl.Signin.fails(who); fl.Until > now.Unix() {
+		http.Error(w, fmt.Sprintf("Too many wrong passwords. Try again after %s.", time.Unix(fl.Until, 0).Format("15:04")), http.StatusTooManyRequests)
+		return
+	}
+	pw := p.Password
+	if !pw.Matches(req.Password) {
+		fl := rl.Signin.fails(who)
+		fl.N++
+		if fl.N >= MaxFails {
+			fl.Until = now.Add(PauseFor).Unix()
+		}
+		rl.Signin.setFails(who, fl, true)
+		rl.logf("light: wrong password for %s on %s, changing it (from %s)", p.Name, ss.Box, ip)
+		http.Error(w, "That isn't your password now.", http.StatusForbidden)
+		return
+	}
+	if rl.Signin.fails(who).N > 0 {
+		rl.Signin.setFails(who, Fails{}, true)
+	}
+	if err := password.OK(req.New); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if pw.Matches(req.New) {
+		http.Error(w, "That's the password you have now. Choose a different one.", http.StatusBadRequest)
+		return
+	}
+	chosen := password.Chosen(req.New, now)
+	if err := rl.tellBox(ss.Box, host, p.Name, Seen{Key: pw.ID(), Password: &chosen}); err != nil {
+		rl.logf("light: %s's changed password: %v", p.Name, err)
+		http.Error(w, "Your box has to be on to keep your new password, and it isn't answering. Try again in a while.", http.StatusServiceUnavailable)
+		return
+	}
+	rl.Signin.setPassword(ss.Box, p.Name, chosen)
+	rl.Signin.end(ss.Hash, true)
+	token, nss := rl.Signin.startSession(Session{Box: ss.Box, Person: p.Name, Key: chosen.ID(), Device: "password",
+		Host: host, Started: now.Unix()}, now)
+	http.SetCookie(w, sessionCookie(token, int(nss.For().Seconds())))
+	rl.logf("light: %s on %s changed their password", p.Name, ss.Box)
+	jsonOK(w, map[string]string{"home": "/files/mail"})
+}

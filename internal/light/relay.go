@@ -377,7 +377,7 @@ func (rl *Relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ss, ok := rl.signedIn(w, r, host, only)
 	if !ok {
-		if r.Method == http.MethodGet && (p == "/files/mail" || p == "/files/site") && r.URL.RawQuery == "" {
+		if r.Method == http.MethodGet && (p == "/files/mail" || p == "/files/site" || p == ChangePath) && r.URL.RawQuery == "" {
 			ServeSignIn(w, http.StatusOK) // and once signed in, back to this page
 			return
 		}
@@ -390,6 +390,14 @@ func (rl *Relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "sign in first", http.StatusUnauthorized)
+		return
+	}
+	if p == ChangePath {
+		if r.Method == http.MethodPost {
+			rl.changePassword(w, r, host, ss)
+		} else {
+			ServeChange(w)
+		}
 		return
 	}
 	if p == "/files/devices" && rl.devices(w, r, ss) {

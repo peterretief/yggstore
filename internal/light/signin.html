@@ -56,7 +56,7 @@ if (location.hostname.startsWith("my.")) document.getElementById("signupBox").hi
 // Signed in: on to my. as well (next), back to the app that asked (the
 // group's login page), or the files.
 // Back to the page they came for (their mail, say), or their home page.
-const done = d => { location.href = d.next || (location.pathname.startsWith("/login/") || /^\/files\/(mail|site)$/.test(location.pathname) ? location.href : d.home || "/files"); };
+const done = d => { location.href = d.next || (location.pathname.startsWith("/login/") || /^\/files\/(mail|site|light\/change)$/.test(location.pathname) ? location.href : d.home || "/files"); };
 // With a password: a temporary one is swapped for their own (428 asks).
 let choosing = false;
 document.getElementById("pwForm").addEventListener("submit", async ev => {

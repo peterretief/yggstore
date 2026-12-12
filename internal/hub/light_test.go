@@ -642,6 +642,63 @@ func TestLightPassword(t *testing.T) {
 	}
 }
 
+// Someone signed in changes their password: the old one, and every other
+// browser signed in with it, stop working.
+func TestLightChangePassword(t *testing.T) {
+	g := newLightGroup(t, peers.PersonName{Name: "anna.example.org", Person: "anna", Code: "ys1annaannaanna"})
+	g.invite(t, "anna")
+	Update(context.Background(), g.statePath, func(s *HubState) error {
+		return s.SetChosenPassword("anna", "tea at four on fridays", time.Now())
+	})
+	g.push(t)
+	signIn := func(pw string) (*browser, int) {
+		b := g.browser(t, "")
+		r := b.do("POST", light.Base+"/password", `{"login":"anna@example.org","password":"`+pw+`"}`)
+		return b, r.StatusCode
+	}
+	b, code := signIn("tea at four on fridays")
+	other, _ := signIn("tea at four on fridays")
+	if code != 200 {
+		t.Fatalf("sign in: %d", code)
+	}
+	if r := g.browser(t, "").do("POST", light.ChangePath, `{"password":"tea at four on fridays","new":"soup on sundays now"}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("not signed in: %d", r.StatusCode)
+	}
+	if r := b.do("GET", light.ChangePath, ""); r.StatusCode != 200 || !strings.Contains(text(r), "Change your password") {
+		t.Fatalf("the page: %d", r.StatusCode)
+	}
+	change := func(body string) *http.Response { return b.do("POST", light.ChangePath, body) }
+	if r := change(`{"password":"wrong wrong wrong","new":"soup on sundays now"}`); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong password: %d", r.StatusCode)
+	}
+	if r := change(`{"password":"tea at four on fridays","new":"short"}`); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("short: %d", r.StatusCode)
+	}
+	if r := change(`{"password":"tea at four on fridays","new":"tea at four on fridays"}`); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("the same: %d", r.StatusCode)
+	}
+	if r := change(`{"password":"tea at four on fridays","new":"soup on sundays now"}`); r.StatusCode != 200 {
+		t.Fatalf("change: %d %s", r.StatusCode, text(r))
+	}
+	st, _ := Load(g.statePath)
+	if anna, _ := st.PersonNamed("anna"); anna.Password == nil || !anna.Password.Matches("soup on sundays now") {
+		t.Fatalf("the box keeps %+v", anna.Password)
+	}
+	if r := b.do("POST", "/files?op=list", `{"path":""}`); r.StatusCode != 200 {
+		t.Fatalf("this browser stays signed in: %d %s", r.StatusCode, text(r))
+	}
+	if r := other.do("POST", "/files?op=list", `{"path":""}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("another browser still signed in: %d", r.StatusCode)
+	}
+	g.push(t)
+	if _, code := signIn("tea at four on fridays"); code != http.StatusForbidden {
+		t.Fatalf("the old one still works: %d", code)
+	}
+	if _, code := signIn("soup on sundays now"); code != 200 {
+		t.Fatalf("the new one: %d", code)
+	}
+}
+
 // Browser keys are gone: one kept from before is forgotten, so it signs
 // nobody in.
 func TestLightBrowserKeysGone(t *testing.T) {

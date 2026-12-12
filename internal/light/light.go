@@ -23,6 +23,8 @@ const (
 	SessionCookie = "ygg_session"
 	// Base is where signing in happens, on the box's files page.
 	Base = "/files/light"
+	// ChangePath is where someone signed in changes their password.
+	ChangePath = Base + "/change"
 	// CopyHeader is how a box gives the relay the person's recovery ID
 	// and the browser's half of its key ("ID.half"), on their files page.
 	// The relay keeps it in CopyCookie, in the browser, so it can open
@@ -38,6 +40,8 @@ var (
 	signinHTML []byte
 	//go:embed join.html
 	joinHTML []byte
+	//go:embed change.html
+	changeHTML []byte
 )
 
 const csp = "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'"
@@ -60,6 +64,15 @@ func ServeSignIn(w http.ResponseWriter, status int) {
 	w.Header().Set("Content-Security-Policy", csp)
 	w.WriteHeader(status)
 	w.Write(signinHTML)
+}
+
+// ServeChange serves the page where someone signed in changes their
+// password.
+func ServeChange(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", csp)
+	w.Write(changeHTML)
 }
 
 // UserID is a passkey's user handle: the box and the person, so whichever

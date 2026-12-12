@@ -14,34 +14,14 @@
 //   HELD          optional KV namespace: when no web node takes a message it
 //                 is kept there, still sealed, and retried every few minutes
 //                 (cron trigger) for HOLD_DAYS (default 7)
+//   COPY_TOKEN    optional secret: lets a bound Worker hand over copies
+//                 (POST /copy); mail-bridge-test holds the same
 
 export default {
   async email(message, env) {
-    const boxes = JSON.parse(env.MAILBOXES || "{}");
-    const to = message.to.toLowerCase();
-    const box = boxes[to] ?? (await lookup(env, to)) ?? boxes["*@" + to.split("@").pop()];
-    if (!box) {
-      message.setReject("No such mailbox here");
-      return;
-    }
     const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
-    const clean = (s) => s.replace(/[\r\n<>]/g, "");
-    const added = new TextEncoder().encode(
-      `Delivered-To: ${clean(to)}\r\nReturn-Path: <${clean(message.from)}>\r\n`,
-    );
-    const sealed = await seal(box.code, concat(added, raw));
-    const { result, detail } = await post(env, box.node, box.code, sealed);
-    if (result === "ok") return;
-    if (result === "refused" || !env.HELD) throw new Error(detail);
-    // No web node could take it: keep it (sealed, so only the recipient can
-    // read it) and try again from the scheduled run, for HOLD_DAYS.
-    const since = Date.now();
-    const key = `held/${String(since).padStart(15, "0")}-${crypto.randomUUID()}`;
-    await env.HELD.put(key, sealed, {
-      expiration: Math.floor(since / 1000) + holdDays(env) * 86400,
-      metadata: { node: box.node, code: box.code, since, error: detail.slice(0, 200) },
-    });
-    console.log(`[HELD] for ${box.node}: ${detail}; kept as ${key}`);
+    const r = await deliver(env, message.to, message.from, raw);
+    if (r === "no mailbox") message.setReject("No such mailbox here");
   },
 
   // Every few minutes: deliver held messages, oldest first. Stops at the
@@ -67,8 +47,28 @@ export default {
     } while (cursor);
   },
 
-  // A quick look: how many messages are waiting for a web node.
+  // POST /copy?to=ADDRESS&from=ADDRESS, the message as the body: a copy
+  // of mail another of the account's Workers carries (mail-bridge-test,
+  // for addresses still on localmail), delivered as if it had come here.
+  // Only a Worker bound to this one reaches it (no workers.dev, no route),
+  // and only with COPY_TOKEN. 200: delivered or held; 404: no mailbox.
+  // Anything else: a quick look at how many messages are waiting.
   async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/copy") {
+      if (!env.COPY_TOKEN || request.headers.get("Authorization") !== `Bearer ${env.COPY_TOKEN}`) {
+        return new Response("not allowed\n", { status: 403 });
+      }
+      const to = url.searchParams.get("to") || "";
+      const raw = new Uint8Array(await request.arrayBuffer());
+      try {
+        const r = await deliver(env, to, url.searchParams.get("from") || "", raw);
+        if (r === "no mailbox") return new Response("no such mailbox here\n", { status: 404 });
+        return new Response(r + "\n");
+      } catch (e) {
+        return new Response(`not delivered: ${e.message}\n`, { status: 502 });
+      }
+    }
     if (!env.HELD) return new Response("no holding store\n");
     let n = 0, cursor;
     do {
@@ -79,6 +79,35 @@ export default {
     return new Response(`${n} message(s) waiting for a web node\n`);
   },
 };
+
+// deliver seals one message for its mailbox and hands it to a web node, or
+// holds it when none answers: "delivered", "held" or "no mailbox". It
+// throws when a web node refuses it, or none answers and there is nowhere
+// to hold it, so the sender tries again.
+async function deliver(env, toAddr, from, raw) {
+  const boxes = JSON.parse(env.MAILBOXES || "{}");
+  const to = toAddr.toLowerCase();
+  const box = boxes[to] ?? (await lookup(env, to)) ?? boxes["*@" + to.split("@").pop()];
+  if (!box) return "no mailbox";
+  const clean = (s) => s.replace(/[\r\n<>]/g, "");
+  const added = new TextEncoder().encode(
+    `Delivered-To: ${clean(to)}\r\nReturn-Path: <${clean(from)}>\r\n`,
+  );
+  const sealed = await seal(box.code, concat(added, raw));
+  const { result, detail } = await post(env, box.node, box.code, sealed);
+  if (result === "ok") return "delivered";
+  if (result === "refused" || !env.HELD) throw new Error(detail);
+  // No web node could take it: keep it (sealed, so only the recipient can
+  // read it) and try again from the scheduled run, for HOLD_DAYS.
+  const since = Date.now();
+  const key = `held/${String(since).padStart(15, "0")}-${crypto.randomUUID()}`;
+  await env.HELD.put(key, sealed, {
+    expiration: Math.floor(since / 1000) + holdDays(env) * 86400,
+    metadata: { node: box.node, code: box.code, since, error: detail.slice(0, 200) },
+  });
+  console.log(`[HELD] for ${box.node}: ${detail}; kept as ${key}`);
+  return "held";
+}
 
 // post hands a sealed message to a web node: ok, refused (a web node said
 // no, so holding it won't help) or down (none answered, or the tunnel had

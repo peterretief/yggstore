@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Change your password</title>
+<style>
+:root { --bg: #f6f7f9; --panel: #fff; --ink: #1b1f24; --muted: #66707c; --line: #e3e6ea; --info: #3b6fd8; --bad: #d64545; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111418; --panel: #1a1e24; --ink: #e6e9ed; --muted: #8f99a5; --line: #2a3038; --info: #79a2f2; --bad: #f07070; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 440px; margin: 0 auto; padding: 56px 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+h1 { font-size: 22px; margin: 0 0 8px; }
+p { margin: 8px 0; }
+.sub { color: var(--muted); font-size: 14px; }
+button { font: inherit; font-weight: 600; width: 100%; padding: 12px; margin-top: 16px; border-radius: 8px; border: 0; background: var(--info); color: #fff; cursor: pointer; }
+button:disabled { opacity: .6; }
+label { display: block; font-size: 14px; color: var(--muted); margin-top: 16px; }
+input { display: block; width: 100%; font: inherit; padding: 10px 12px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+button.plain { background: none; color: var(--info); border: 1px solid var(--line); font-weight: 500; }
+#msg { min-height: 1.5em; margin-top: 12px; color: var(--bad); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Change your password</h1>
+    <form id="form">
+      <label for="pw">Your password now</label>
+      <input id="pw" type="password" autocomplete="current-password" required autofocus>
+      <label for="new">Your new password</label>
+      <input id="new" type="password" autocomplete="new-password" minlength="10" required>
+      <p class="sub">At least 10 characters. A few words together is easy to remember.</p>
+      <label for="new2">Type it again</label>
+      <input id="new2" type="password" autocomplete="new-password" minlength="10" required>
+      <button id="go" type="submit">Change my password</button>
+    </form>
+    <div id="msg" role="status"></div>
+    <div id="done" hidden>
+      <p>Your password is changed. Use the new one from now on.</p>
+      <p class="sub">Anywhere else you were signed in, sign in again with it.</p>
+      <button id="back" type="button">Back to your mail</button>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:16px"><a href="/files/mail">Back to your mail</a> without changing it.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const msg = $("msg"), btn = $("go");
+  msg.textContent = "";
+  if ($("new").value.length < 10) { msg.textContent = "Choose a password of at least 10 characters."; return; }
+  if ($("new").value !== $("new2").value) { msg.textContent = "The two new passwords aren't the same. Type them again."; return; }
+  btn.disabled = true;
+  try {
+    const r = await fetch(location.pathname, {method: "POST", headers: {"Content-Type": "application/json", "X-Yggstore": "1"},
+      body: JSON.stringify({password: $("pw").value, new: $("new").value})});
+    if (r.status === 401) { location.reload(); return; } // signed out meanwhile: sign in, then back here
+    if (!r.ok) throw new Error((await r.text()).trim() || "not changed (" + r.status + ")");
+    $("form").hidden = true;
+    $("done").hidden = false;
+    $("back").focus();
+    return;
+  } catch (e) { msg.textContent = e.message; }
+  btn.disabled = false;
+});
+$("back").addEventListener("click", () => { location.href = "/files/mail"; });
+</script>
+</body>
+</html>

@@ -237,6 +237,11 @@ if (location.pathname.startsWith("/webmail/shared/")) {
 } else if (onLAN) {
   $("links").innerHTML = `<form method="post" action="/webmail/signout" style="display:inline"><button class="plain">Sign out</button></form>`;
 }
+// Through the web (a name, not the box's Yggdrasil address): the web
+// nodes keep the password, and change it (package light's ChangePath).
+if (!onLAN && !location.hostname.startsWith("[") && location.hostname.includes(".")) {
+  $("links").insertAdjacentHTML("beforeend", ` · <a href="/files/light/change">Change password</a>`);
+}
 
 // New mail notices on this device: the browser's own notices, sent by the
 // box through the browser's push service (pushmail.go).
