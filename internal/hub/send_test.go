@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/peterretief/yggstore/internal/mail"
+	"github.com/peterretief/yggstore/internal/peers"
 )
 
 func TestSendLimits(t *testing.T) {
@@ -104,5 +105,25 @@ func TestChooseRoutedFrom(t *testing.T) {
 	}
 	if _, err := chooseFrom("alex@example.net", "", nil, "tim@example.net"); err == nil {
 		t.Fatal("sent as someone else")
+	}
+}
+
+// A person's addresses inside the group: their local one and their group
+// name's internal twin.
+func TestInsideAddresses(t *testing.T) {
+	list := []peers.Peer{
+		{Name: "admin", Addr: "127.0.0.1:9", Admin: true, Domain: "group.example"},
+		{Name: "localbox-004", Addr: "[200::4]:9"},
+	}
+	got := insideAddresses(list, "200::4", "Tim", "")
+	if strings.Join(got, " ") != "tim@local.4" {
+		t.Fatal(got)
+	}
+	got = insideAddresses(list, "200::4", "Kath Smith", "kath@group.example")
+	if strings.Join(got, " ") != "kath-smith@local.4 kath@group.internal" {
+		t.Fatal(got)
+	}
+	if got := insideAddresses(nil, "200::4", "Tim", ""); len(got) != 0 {
+		t.Fatal(got)
 	}
 }

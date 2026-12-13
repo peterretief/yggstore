@@ -149,12 +149,13 @@ func InternalDomain(list []Peer) string {
 
 // IsInternal says whether an address is at the group's internal domain,
 // or a box's local address (LocalAddress): local.N, or the longer form under
-// the internal domain that came before it.
+// the internal domain that came before it; or at any other .internal
+// domain, which can't be reached outside, so it never goes out either.
 func IsInternal(list []Peer, addr string) bool {
 	_, domain, ok := strings.Cut(strings.ToLower(strings.TrimSpace(addr)), "@")
 	internal := InternalDomain(list)
 	return ok && domain != "" && internal != "" &&
-		(domain == internal || strings.HasSuffix(domain, "."+internal) || strings.HasPrefix(domain, localPrefix))
+		(domain == internal || strings.HasSuffix(domain, ".internal") || strings.HasPrefix(domain, localPrefix))
 }
 
 const localPrefix = "local."

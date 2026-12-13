@@ -76,12 +76,25 @@ func deliveredDomain(raw []byte) string {
 	return domain
 }
 
-// domainFolder is the folder a message belongs in by its domain, or "".
+// LocalFolder holds mail that came to an address inside the group: a box
+// person's local address (kath@local.4) or an internal twin
+// (anna@example.internal), which nobody outside the group can write to.
+const LocalFolder = "Local"
+
+// insideDomain says whether domain is one only the group's people write
+// to: a box's local domain (local.N) or one under .internal.
+func insideDomain(domain string) bool {
+	return strings.HasPrefix(domain, "local.") || strings.HasSuffix(domain, ".internal")
+}
+
+// domainFolder is the folder a message belongs in by its domain, or "":
+// LocalFolder for mail from inside the group.
 func (d domainFolders) folderFor(raw []byte) string {
-	if len(d.Domains) == 0 {
-		return ""
+	dom := deliveredDomain(raw)
+	if insideDomain(dom) {
+		return LocalFolder
 	}
-	if dom := deliveredDomain(raw); slices.Contains(d.Domains, dom) && validFolderName(dom) {
+	if slices.Contains(d.Domains, dom) && validFolderName(dom) {
 		return dom
 	}
 	return ""

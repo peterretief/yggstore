@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 	netmail "net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,27 @@ type sitePageState struct {
 	// group's mail Worker (tim@example.net, say), if they have one: they
 	// can send from it too.
 	Routed string `json:"routed,omitempty"`
+	// Inside are their addresses inside the group (insideAddresses): only
+	// the group's people write to them, and mail from them goes only to
+	// the group's people.
+	Inside []string `json:"inside,omitempty"`
+}
+
+// insideAddresses are a person's addresses that work only inside the
+// group: their local address on the box (tim@local.4), and their group
+// name's internal twin (anna@example.internal).
+func insideAddresses(list []peers.Peer, self, person, groupAddr string) []string {
+	var out []string
+	add := func(a string) {
+		if a != "" && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	add(localAddress(list, self, person))
+	if l, _, ok := strings.Cut(groupAddr, "@"); ok && peers.InternalDomain(list) != "" {
+		add(l + "@" + peers.InternalDomain(list))
+	}
+	return out
 }
 
 // localAddress is a person's local address on this box (peers.LocalAddress).
@@ -143,6 +165,11 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 					out.Address, out.Local = out.Routed, false
 				}
 			}
+			groupAddr := ""
+			if hasAddress {
+				groupAddr = peers.MailAddress(pn.Name)
+			}
+			out.Inside = insideAddresses(list, ps.cfg.Self, p.Name, groupAddr)
 			out.SiteNames = ps.SiteNames(p)
 			out.OwnDomains, out.Folders = ownDomains(list, ps.cfg.Self, p.Name), box.Folders()
 			if msgs, err := box.List(); err == nil {
@@ -208,6 +235,13 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 			group = localAddress(list, ps.cfg.Self, p.Name) // only to the group's people
 		}
 		sendFrom, err := chooseFrom(req.From, group, ownDomains(list, ps.cfg.Self, p.Name), routedAddress(box))
+		groupAddr := ""
+		if hasAddress {
+			groupAddr = peers.MailAddress(pn.Name)
+		}
+		if inside := insideAddresses(list, ps.cfg.Self, p.Name, groupAddr); err != nil && slices.Contains(inside, strings.ToLower(strings.TrimSpace(req.From))) {
+			sendFrom, err = strings.ToLower(strings.TrimSpace(req.From)), nil
+		}
 		if err != nil {
 			fail(err)
 			return

@@ -295,6 +295,9 @@ func TestLocalAddresses(t *testing.T) {
 	if !peers.IsInternal(list, "kath@local.99") {
 		t.Fatal("a local address at no box would go out")
 	}
+	if !peers.IsInternal(list, "kath@other.internal") {
+		t.Fatal("an address at another .internal domain would go out")
+	}
 	for _, bad := range []string{"kath@nobox.group.internal", "kath.x@localbox-004.group.internal", "kath@localbox-004.group.example", "kath@local.99", "kath@local.004"} {
 		if _, _, ok := peers.LocalBox(list, bad); ok {
 			t.Errorf("%s read as a local address", bad)
@@ -336,5 +339,17 @@ func TestLocalAddresses(t *testing.T) {
 	}
 	if !r.may("127.0.0.4", "kath-smith@local.4") || r.may("127.0.0.5", "kath-smith@local.4") {
 		t.Fatal("who may send as kath's local address")
+	}
+}
+
+
+// Mail delivered to an address inside the group is filed in the Local
+// folder; other mail stays in the Inbox.
+func TestLocalFolder(t *testing.T) {
+	var d domainFolders
+	for addr, want := range map[string]string{"kath@local.4": LocalFolder, "anna@group.internal": LocalFolder, "kath@localbox-004.group.internal": LocalFolder, "tim@example.net": ""} {
+		if got := d.folderFor([]byte("Delivered-To: " + addr + "\r\nSubject: x\r\n\r\nhi")); got != want {
+			t.Errorf("%s: folder %q, want %q", addr, got, want)
+		}
 	}
 }

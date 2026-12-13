@@ -50,7 +50,7 @@ a { color: var(--accent); }
   <p id="writeBox" hidden><button id="write">Write</button></p>
   <div id="done" role="status" hidden></div>
   <div class="card" id="compose" hidden><h2 id="cTitle">New message</h2>
-    <input id="wFrom" type="text" placeholder="From" hidden>
+    <input id="wFrom" type="text" placeholder="From" list="froms" hidden><datalist id="froms"></datalist>
     <input id="wTo" type="text" placeholder="To: their email address (more, separated by commas)" autocomplete="email">
     <input id="wSub" type="text" placeholder="Subject" maxlength="200">
     <textarea id="wText"></textarea>
@@ -161,15 +161,20 @@ function compose(m) {
   $("cTitle").textContent = m ? "Reply" : "New message";
   // From their own domain if they have one: a reply from the address the
   // message came to, anything else from info@.
-  const own = st.own_domains || [], to = m ? (m.to.match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0].toLowerCase() : "";
-  $("wFrom").hidden = !own.length;
+  const own = st.own_domains || [], inside = st.inside || [], to = m ? (m.to.match(/[^\s<>,"]+@[^\s<>,"]+/) || [""])[0].toLowerCase() : "";
+  $("wFrom").hidden = !own.length && !inside.some(a => a !== st.address);
   const picked = own.includes(dom) ? dom : own[0];
-  $("wFrom").value = st.routed && to === st.routed ? st.routed : own.some(d => to.endsWith("@" + d)) ? to : (dom && !own.includes(dom) ? st.address : picked ? "info@" + picked : st.address);
+  // A reply to mail that came to an address inside the group goes from it.
+  const local = inside.includes(to) ? to : m && m.folder === "Local" && inside.length ? inside[inside.length - 1] : "";
+  $("wFrom").value = local ? local : st.routed && to === st.routed ? st.routed : own.some(d => to.endsWith("@" + d)) ? to : (dom && !own.includes(dom) ? st.address : picked ? "info@" + picked : st.address);
+  $("froms").innerHTML = [...new Set([st.address, st.routed, ...own.map(d => "info@" + d), ...inside].filter(Boolean))].map(a => `<option value="${esc(a)}">`).join("");
   $("wTo").value = m ? (m.reply_to || m.from) : "";
   $("wSub").value = m ? (/^re:/i.test(m.subject || "") ? m.subject : "Re: " + (m.subject || "")) : "";
   $("wText").value = m ? "\n\n" + `On ${when(m.received)}, ${m.from} wrote:\n` + (m.text || "").split("\n").map(l => "> " + l).join("\n") : "";
   $("wErr").textContent = "";
-  $("limits").textContent = (own.length ? "From your address, or any address at " + own.join(" or ") : "From " + st.address + (st.routed && st.routed !== st.address ? " or " + st.routed : "")) + (st.trial ? ". A message goes to at most 5 people, and 20 people a day in all." : ".");
+  const ins = inside.filter(a => a !== st.address);
+  $("limits").textContent = (own.length ? "From your address, or any address at " + own.join(" or ") : "From " + st.address + (st.routed && st.routed !== st.address ? " or " + st.routed : "")) + (st.trial ? ". A message goes to at most 5 people, and 20 people a day in all." : ".") +
+    (ins.length ? " From " + ins.join(" or ") + ", it goes only to people in the group, never outside." : "");
   $("compose").hidden = false;
   (m ? $("wText") : $("wTo")).focus();
   if (m) $("wText").setSelectionRange(0, 0);
@@ -178,7 +183,8 @@ function compose(m) {
 async function load() {
   try { st = await (await fetch("?op=status", {cache: "no-store"})).json(); }
   catch (e) { $("err").textContent = "The box isn't answering."; return; }
-  $("addr").innerHTML = st.address ? `<b>${esc(st.address)}</b> · ` : "";
+  const ins = (st.inside || []).filter(a => a !== st.address);
+  $("addr").innerHTML = st.address ? `<b>${esc(st.address)}</b>${ins.length ? ` <span title="Only people in the group can write to these">(inside the group: ${ins.map(esc).join(", ")})</span>` : ""} · ` : "";
   if (st.folders && folder !== "ALL" && !st.folders.includes(folder)) folder = "ALL";
   $("inbox").innerHTML = inbox();
   tabs();

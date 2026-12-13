@@ -78,6 +78,13 @@ the group, but nothing comes in from outside or goes out.
 - Someone without a name in the group sees their local address on their
   mail page on the box, and writes from it; forwarding to an address
   outside isn't offered for it.
+
+
+The mail page shows a person's addresses inside the group (their local
+address, and their name's internal twin) beside their address, offers them
+under **From**, and a reply to a message that came to one starts from it.
+Mail delivered to any address inside the group is filed in the mailbox's
+**Local** folder.
 - Apps that sign people in with the group know such a person by it.
 
 ### Webmail on the box's own network
