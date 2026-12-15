@@ -258,6 +258,7 @@ type Dashboard struct {
 	state           State
 	history         map[string][]float64
 	seen            map[string]int64
+	shards          shardChecks // last answers about who holds which shard (shardcheck.go)
 	events          []Event
 	wake            chan struct{}
 	pushed          map[string]time.Time // last list push per node, used only by poll
@@ -806,9 +807,18 @@ func (d *Dashboard) poll(ctx context.Context) {
 
 	up := map[string]bool{}
 	names := map[string]string{}
+	d.mu.Lock()
+	wasUp := map[string]bool{}
+	for _, p := range d.state.Peers {
+		wasUp[p.Addr] = p.Up
+	}
+	d.mu.Unlock()
 	for _, p := range st.Peers {
 		up[p.Addr] = p.Up
 		names[p.Addr] = p.Name
+		if p.Up && !wasUp[p.Addr] {
+			d.shards.forget(p.Addr)
+		}
 	}
 	st.Files = d.scanFiles(ctx, d.cfg.StubDir, up, names)
 	d.mu.Lock()
@@ -1452,6 +1462,14 @@ func parseNodeEntry(text string) (peers.Peer, error) {
 }
 
 func (d *Dashboard) probePeers(ctx context.Context, list []peers.Peer) []PeerState {
+	prev := map[string]*server.Info{} // what each node said last time it answered
+	d.mu.Lock()
+	for _, p := range d.state.Peers {
+		if p.Up && p.Info != nil {
+			prev[p.Addr] = p.Info
+		}
+	}
+	d.mu.Unlock()
 	out := make([]PeerState, len(list))
 	var wg sync.WaitGroup
 	for i, p := range list {
@@ -1463,9 +1481,17 @@ func (d *Dashboard) probePeers(ctx context.Context, list []peers.Peer) []PeerSta
 			start := time.Now()
 			info, err := d.cfg.Client.Info(pctx, p.Addr)
 			cancel()
-			if err != nil {
+			switch {
+			case isBusy(err) && prev[p.Addr] != nil:
+				// Up, but with too many requests at once: not down. Keep
+				// what it said last time, so a slow box doesn't make every
+				// file look degraded and start repairs.
+				ps.Up, ps.Error = true, "busy"
+				ps.RTTms = float64(time.Since(start).Microseconds()) / 1000
+				ps.Info = prev[p.Addr]
+			case err != nil:
 				ps.Error = shortErr(err)
-			} else {
+			default:
 				ps.Up = true
 				ps.RTTms = float64(time.Since(start).Microseconds()) / 1000
 				ps.Info = &info
@@ -1554,15 +1580,19 @@ func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bo
 				if !up[ref.Peer] {
 					continue
 				}
+				if present, fresh := d.shards.cached(ref.Peer, ref.Hash, time.Now()); fresh {
+					shard.Present = present
+					continue
+				}
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
 					hctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-					ok, _ := d.cfg.Client.Has(hctx, ref.Peer, ref.Hash)
+					ok, err := d.cfg.Client.Has(hctx, ref.Peer, ref.Hash)
 					cancel()
-					shard.Present = ok
+					shard.Present = d.shards.record(ref.Peer, ref.Hash, ok, err, time.Now())
 				}()
 			}
 		}
