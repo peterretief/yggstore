@@ -103,7 +103,8 @@ func cmdHub(ctx context.Context, args []string) error {
 	dir := fs.String("dir", hubDir(), "where the devices' folders (users/) and websites (websites/) are kept")
 	statePath := fs.String("state", hubState(), "the hub's list of devices and its switches")
 	limit := fs.Int("pair-limit", 5, "devices that may pair in a day (0 = no limit)")
-	noSync := fs.Bool("no-sync", false, "don't pair devices through Syncthing")
+	useST := fs.Bool("syncthing", false, "also pair devices and sync people's folders through Syncthing on this box (off: people use the web and the network drive)")
+	noSync := fs.Bool("no-sync", false, "no Syncthing (the default now; kept so older service files still start)")
 	stConfig := fs.String("syncthing-config", "", "Syncthing's config.xml, for its address and API key (default: found)")
 	stURL := fs.String("syncthing-url", "", "Syncthing's address, if not the one in its config (as with --gui-address)")
 	keyPath := fs.String("sharing-key", filepath.Join(yggstoreHome(), "sharing.key"), "the sharing key files are stored with")
@@ -123,7 +124,7 @@ func cmdHub(ctx context.Context, args []string) error {
 			}
 		}
 		var after []string
-		if !*noSync {
+		if *useST && !*noSync {
 			after = []string{"syncthing.service"} // as packaged for Debian and Raspberry Pi OS
 			if asRoot() {
 				after = []string{"syncthing@root.service"}
@@ -186,13 +187,17 @@ func cmdHub(ctx context.Context, args []string) error {
 	c.HTTP.Timeout = 5 * time.Second
 	cfg := hub.Config{PeersPath: *peersPath, SelfAddr: self, SelfName: *name, Client: c, Bins: bins, Version: versionString()}
 
-	if !*noSync {
-		base, key, err := syncthing.ReadConfig(*stConfig)
-		if err != nil {
-			return fmt.Errorf("%v\nStart Syncthing on this box first (it makes its config), or run the hub with -no-sync", err)
-		}
-		if *stURL != "" {
-			base = *stURL
+	{
+		var st syncthing.Client // off unless -syncthing
+		if *useST && !*noSync {
+			base, key, err := syncthing.ReadConfig(*stConfig)
+			if err != nil {
+				return fmt.Errorf("%v\nStart Syncthing on this box first (it makes its config), or run the hub without -syncthing", err)
+			}
+			if *stURL != "" {
+				base = *stURL
+			}
+			st = syncthing.New(base, key)
 		}
 		id, err := share.LoadOrCreate(*keyPath)
 		if err != nil {
@@ -262,7 +267,7 @@ func cmdHub(ctx context.Context, args []string) error {
 				return l, err
 			},
 			Online: func(ctx context.Context) ([]peers.Peer, error) { return onlinePeers(ctx, *peersPath) }}).Run(ctx)
-		cfg.Users = hub.NewUsers(hub.UsersConfig{People: people, ST: syncthing.New(base, key), Dir: filepath.Join(*dir, "users"), StatePath: *statePath,
+		cfg.Users = hub.NewUsers(hub.UsersConfig{People: people, ST: st, Dir: filepath.Join(*dir, "users"), StatePath: *statePath,
 			Limit: *limit, Logf: log.Printf, Websites: sites.Dir(), WebsitesReady: sites.Ready, Client: wc,
 			PeersPath: *peersPath, Online: func(ctx context.Context) ([]peers.Peer, error) { return onlinePeers(ctx, *peersPath) },
 			Bus: func() (workcopy.Bus, error) {

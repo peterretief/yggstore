@@ -311,7 +311,7 @@ func (u *Users) Status() Status {
 	st, err := Load(u.cfg.StatePath)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	s := Status{DeviceID: u.myID, Pairing: !st.PairingOff, Paused: st.Paused, Problem: u.err}
+	s := Status{DeviceID: u.myID, Pairing: !st.PairingOff && u.cfg.ST.On(), Paused: st.Paused, Problem: u.err}
 	if err != nil {
 		s.Problem = err.Error()
 	}
@@ -355,11 +355,13 @@ func (u *Users) Run(ctx context.Context) {
 	}
 	var trialAt time.Time
 	for {
-		if !setup {
-			setup = u.setup(ctx) == nil
-		}
-		if setup {
-			u.setErr(u.step(ctx))
+		if u.cfg.ST.On() { // devices pair and folders sync only through Syncthing
+			if !setup {
+				setup = u.setup(ctx) == nil
+			}
+			if setup {
+				u.setErr(u.step(ctx))
+			}
 		}
 		if time.Since(trialAt) > time.Minute {
 			trialAt = time.Now()

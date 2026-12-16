@@ -120,7 +120,7 @@ func (u *Users) FoldersFor(ctx context.Context, device string) ([]DeviceFolder, 
 	if err != nil {
 		return nil, err
 	}
-	if !known(st.Users, device) {
+	if !known(st.Users, device) || !u.cfg.ST.On() {
 		return nil, nil
 	}
 	folders, err := u.cfg.ST.Folders(ctx)

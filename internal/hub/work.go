@@ -50,6 +50,9 @@ var ErrInUse = errors.New("in use on other devices")
 
 // WorkHere does what a WorkRequest asks.
 func (u *Users) WorkHere(ctx context.Context, req WorkRequest) (WorkResponse, error) {
+	if !u.cfg.ST.On() {
+		return WorkResponse{}, errors.New("this box doesn't sync folders with devices; use the web or the network drive")
+	}
 	req.Device = strings.ToUpper(strings.TrimSpace(req.Device))
 	if !deviceID.MatchString(req.Device) {
 		return WorkResponse{}, errors.New("that isn't a Syncthing device ID: in Syncthing, Actions > Show ID")

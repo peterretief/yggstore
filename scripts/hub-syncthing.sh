@@ -60,7 +60,7 @@ PIID=$(myid 18384 "$PK"); CID=$(myid 18385 "$CK")
 # The hub: it keeps the website in its websites/ folder by itself, as it
 # was published from this machine.
 "$BIN" hub -listen 127.0.0.1:17490 -peers peers.json -dir "$W/hub" -msg-api 127.0.0.1:17411 -msg-token "$W/msg.token" \
-	-syncthing-config "$W/st-pi/config.xml" -syncthing-url http://127.0.0.1:18384 >hub.log 2>&1 &
+	-syncthing -syncthing-config "$W/st-pi/config.xml" -syncthing-url http://127.0.0.1:18384 >hub.log 2>&1 &
 sleep 2
 
 # The device adds the hub (as a person would, by its ID), then accepts the

@@ -42,7 +42,7 @@ curl -fsS -H "X-API-Key: $PK" -X PATCH -H 'Content-Type: application/json' http:
 	-d '{"listenAddresses":["tcp://127.0.0.1:22100"],"globalAnnounceEnabled":false,"localAnnounceEnabled":false,"relaysEnabled":false}'
 
 "$BIN" hub -listen 127.0.0.1:17490 -peers peers.json -dir "$W/hub" -msg-api 127.0.0.1:17411 -msg-token "$W/msg.token" \
-	-syncthing-config "$W/st-pi/config.xml" -syncthing-url http://127.0.0.1:18384 >hub.log 2>&1 &
+	-syncthing -syncthing-config "$W/st-pi/config.xml" -syncthing-url http://127.0.0.1:18384 >hub.log 2>&1 &
 wait_for 20 curl -fsS -o /dev/null http://127.0.0.1:17490/connect.sh || fail "the hub serves no connect.sh"
 
 # The computer: only the command from the page.

@@ -22,6 +22,7 @@ type Store struct {
 	dir   string
 	quota int64
 	mu    *sync.Mutex
+	sizes *sizeCache
 }
 
 func New(dir string) Store {
@@ -29,7 +30,7 @@ func New(dir string) Store {
 }
 
 func WithQuota(dir string, quota int64) Store {
-	return Store{dir: dir, quota: quota, mu: &sync.Mutex{}}
+	return Store{dir: dir, quota: quota, mu: &sync.Mutex{}, sizes: &sizeCache{}}
 }
 func (s Store) Quota() int64 { return s.quota }
 
@@ -87,9 +88,11 @@ func (s Store) PutLeased(shard []byte, writer, leaseID string) (string, error) {
 	if writer != "" {
 		if err := atomicfile.WriteNew(path+".writer", []byte(writer), 0o600); err != nil {
 			os.Remove(path)
+			s.sizes.forget()
 			return "", fmt.Errorf("write shard owner: %w", err)
 		}
 	}
+	s.sizes.add(int64(len(shard)))
 	return hash, s.addLease(hash, leaseID)
 }
 
@@ -105,25 +108,8 @@ func (s Store) Usage() (int64, error) {
 }
 
 func (s Store) usage() (int64, error) {
-	entries, err := os.ReadDir(s.dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	var total int64
-	for _, entry := range entries {
-		if validateHash(entry.Name()) != nil {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return 0, err
-		}
-		total += info.Size()
-	}
-	return total, nil
+	_, total, err := s.sizes.get(s.count)
+	return total, err
 }
 
 func (s Store) DeleteOwned(hash, writer string) error {
@@ -137,6 +123,7 @@ func (s Store) DeleteOwned(hash, writer string) error {
 		return err
 	}
 	defer unlock()
+	defer s.sizes.forget()
 	path := filepath.Join(s.dir, hash)
 	owner, err := os.ReadFile(path + ".writer")
 	if err != nil {

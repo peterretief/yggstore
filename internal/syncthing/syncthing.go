@@ -27,6 +27,10 @@ type Client struct {
 	HTTP   *http.Client
 }
 
+// On reports whether the client has a Syncthing to talk to. A hub runs
+// without one unless it is started with -syncthing.
+func (c Client) On() bool { return c.URL != "" }
+
 func New(base, apiKey string) Client {
 	hc := &http.Client{Timeout: 15 * time.Second}
 	if strings.HasPrefix(base, "https://") {

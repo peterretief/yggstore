@@ -2,9 +2,13 @@
 
 A box running `yggstore hub` holds a folder for each person who uses it,
 and stores everything put there in the group. People reach their folder as
-a network drive, in a browser, or synced to their laptops and phones with
-[Syncthing](https://syncthing.net); none of these needs yggstore on their
-device.
+a network drive or in a browser; neither needs yggstore on their device.
+
+Syncing to laptops and phones with [Syncthing](https://syncthing.net) is
+off: the group tried it and stopped using it (2026-12), as it was hard to
+install and confusing. A hub still does it when started with `-syncthing`
+and Syncthing running on the box; the sections on syncing below describe
+that.
 
 The box's page, at `http://NAME.local:7490` on its local network, shows
 people how to connect. It holds nothing private, so anyone on the network
@@ -20,8 +24,8 @@ can open it and nobody outside it can.
   Browse, upload, download, rename, move and delete. Your device's
   Yggdrasil address says who you are, so you only ever see your own folder
   ([your files](remote-dashboard.md#your-files)).
-- **Synced to a device**, with Syncthing: see
-  [sync a device](#sync-a-device).
+- **Synced to a device**, with Syncthing, only on a hub started with
+  `-syncthing`: see [sync a device](#sync-a-device).
 
 The folder works the same in each:
 
@@ -182,7 +186,7 @@ the Pi on the same network; nothing is typed on the Pi. Its settings are in
    answers at `NAME.local` after a minute or two. With `STORAGE=usb`, plug
    in the stick.
 3. **Set it up:** `scripts/provision-pi.sh` (or `-n` to see the steps). It
-   installs yggstore, Syncthing and Yggdrasil, formats the stick after you
+   installs yggstore and Yggdrasil, formats the stick after you
    type `erase`, joins the group with an invite from the admin dashboard,
    starts everything at boot, and checks it works. It ends with the box's
    page address. Run it again after fixing whatever stopped it.
@@ -197,7 +201,7 @@ uses `factory/zero.conf` and `scripts/setup-zero.sh /dev/sdX`, which writes
 the card, waits for the Zero and sets it up.
 
 Over Yggdrasil the box lets in only its node (7400), dashboard (7480), hub
-(7490), website (8480) and Syncthing (22000), and SSH only from the admin's
+(7490) and website (8480), and SSH only from the admin's
 machine (`/etc/yggstore/yggdrasil-in.nft`).
 
 ### Start it by hand
@@ -205,15 +209,14 @@ machine (`/etc/yggstore/yggdrasil-in.nft`).
 On Raspberry Pi OS, Debian or Ubuntu, as root:
 
 ```sh
-apt-get install -y syncthing
-systemctl enable --now syncthing@root
 yggstore hub -service
 ```
 
-To run both as a user instead, use `systemctl --user enable --now syncthing`,
-`sudo loginctl enable-linger $USER` and `yggstore hub -service`. A firewall
-must let in the page (7490), Syncthing (22000) and discovery (21027/udp)
-from every private range, so the box works on whatever network it ends up
+To run it as a user instead, use `sudo loginctl enable-linger $USER` and
+`yggstore hub -service`. To sync devices too, install Syncthing first
+(`apt-get install -y syncthing`, `systemctl enable --now syncthing@root`)
+and add `-syncthing`. A firewall must let in the page (7490) from every
+private range (and, with `-syncthing`, 22000 and 21027/udp), so the box works on whatever network it ends up
 on. The hub uses the group of the node on the same machine.
 
 ## Commands

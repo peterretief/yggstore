@@ -6,8 +6,14 @@ import (
 	"path/filepath"
 )
 
-// Stats returns the number of shards and their total size.
+// Stats returns the number of shards and their total size, counted at most
+// every sizeTTL (see sizecache.go).
 func (s Store) Stats() (count int, bytes int64, err error) {
+	return s.sizes.get(s.count)
+}
+
+// count walks the folder: the number of shards and their total size.
+func (s Store) count() (count int, bytes int64, err error) {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil

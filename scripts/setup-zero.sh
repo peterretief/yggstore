@@ -2,7 +2,7 @@
 # Sets up a Pi Zero 2 W hub from start to end, on this dev box: writes its
 # microSD card (in a card reader here) with Wi-Fi, waits for the Zero to
 # come up on the network, then sets it up with scripts/provision-pi.sh: its
-# shards on a USB stick, yggstore, Syncthing, the group and the hub. The
+# shards on a USB stick, yggstore, the group and the hub. The
 # settings are in factory/zero.conf (or the file given).
 #
 # The Zero: a Pi Zero 2 W (the first Pi Zero W is 32-bit and too slow), a

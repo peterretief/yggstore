@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sets up a Raspberry Pi hub in the factory, from this dev box: names it,
-# installs yggstore and Syncthing, joins it to the group, starts its node,
-# hub and Syncthing at every boot, and checks it all answers. The settings
+# installs yggstore, joins it to the group, starts its node and hub at
+# every boot, and checks it all answers. (No Syncthing: the group stopped
+# using it in 2026-12. A hub still pairs devices with -syncthing, by hand.) The settings
 # are in factory/pi.conf (or the file given).
 #
 # The Pi: Raspberry Pi OS Lite (64-bit) written with scripts/flash-pi.sh (or
@@ -108,7 +109,7 @@ else
 fi
 
 # --- 3. Software ----------------------------------------------------------------
-say "3. Installing yggstore and Syncthing"
+say "3. Installing yggstore"
 BIN=$(mktemp -d)/yggstore-linux-$arch
 trap 'rm -rf "$(dirname "$BIN")"' EXIT
 version="factory-$(cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null || echo dev)"
@@ -120,21 +121,14 @@ else
 fi
 on "install -m 755 /tmp/yggstore /usr/local/bin/yggstore && rm -f /tmp/yggstore"
 ok "yggstore $version in /usr/local/bin"
-if ask "command -v syncthing >/dev/null && command -v avahi-daemon >/dev/null && command -v avahi-publish >/dev/null" 2>/dev/null; then
-	ok "Syncthing already installed"
+if ask "command -v avahi-daemon >/dev/null && command -v avahi-publish >/dev/null" 2>/dev/null; then
+	ok "avahi already installed"
 else
 	on "export DEBIAN_FRONTEND=noninteractive
 		apt-get update -q
-		apt-get install -y -q --no-install-recommends syncthing avahi-daemon avahi-utils"
-	ok "Syncthing installed"
+		apt-get install -y -q --no-install-recommends avahi-daemon avahi-utils"
+	ok "avahi installed (the box's .local name)"
 fi
-on "systemctl enable --now syncthing@root
-	for i in \$(seq 60); do
-		[ -f /root/.local/state/syncthing/config.xml ] || [ -f /root/.config/syncthing/config.xml ] && exit 0
-		sleep 1
-	done
-	echo 'Syncthing did not start; see journalctl -u syncthing@root' >&2; exit 1"
-ok "Syncthing runs at every boot"
 
 # --- 3b. Its storage -------------------------------------------------------------
 SHARDS=/root/.yggstore/shards
@@ -250,7 +244,7 @@ fi
 
 # --- 3d. What may come in over Yggdrasil ----------------------------------------
 # Anyone on Yggdrasil can reach the box's address, so over Yggdrasil (tun0)
-# it takes only yggstore's ports and Syncthing, and SSH only from the admin's
+# it takes only yggstore's ports, and SSH only from the admin's
 # machine (ADMIN_YGG; by default this one). The LAN and Tailscale are left
 # alone. A table of its own, loaded at boot by a unit of its own, so it
 # doesn't touch other rules (Docker's, Tailscale's).
@@ -274,9 +268,9 @@ table inet yggdrasil_in {
 		ct state established,related accept
 		meta l4proto ipv6-icmp accept
 		# the yggstore node and hub (HTTP/3 too), the dashboard, the box's
-		# own website, Syncthing
-		tcp dport { 7400, 7480, 7490, 8480, 22000 } accept
-		udp dport { 7400, 7490, 22000 } accept
+		# own website
+		tcp dport { 7400, 7480, 7490, 8480 } accept
+		udp dport { 7400, 7490 } accept
 		# SSH from the group admin's machine only
 		ip6 saddr $ADMIN_YGG tcp dport 22 accept
 		drop
@@ -301,7 +295,7 @@ UNIT
 	systemctl daemon-reload
 	systemctl enable -q yggstore-yggdrasil-in
 	systemctl restart yggstore-yggdrasil-in"
-ok "over Yggdrasil: yggstore and Syncthing for the group; SSH only from $ADMIN_YGG"
+ok "over Yggdrasil: yggstore for the group; SSH only from $ADMIN_YGG"
 
 # --- 4. The group -----------------------------------------------------------------
 say "4. Joining the group"
@@ -339,7 +333,7 @@ done
 # --- 6. Check -------------------------------------------------------------------------
 say "6. Checking"
 if [ -n "$DRY" ]; then
-	ok "[check] http://$ip:7490: node up, the group answers, Syncthing ready"
+	ok "[check] http://$ip:7490: node up, the group answers"
 	printf '\nDry run done: nothing was changed.\n'
 	exit 0
 fi
@@ -349,7 +343,7 @@ for _ in $(seq 45); do
 		printf '%s' "$state" | python3 -c '
 import sys, json
 s = json.load(sys.stdin); n = s.get("node") or {}
-sys.exit(0 if n.get("up") and (s.get("sync") or {}).get("device_id") and s["up"] >= 2 else 1)' && break
+sys.exit(0 if n.get("up") and s["up"] >= 2 else 1)' && break
 	sleep 2
 done
 printf '%s' "$state" | python3 -c '
@@ -358,12 +352,11 @@ try:
     s = json.load(sys.stdin)
 except ValueError:
     print("   the hub page did not answer"); sys.exit(1)
-n = s.get("node") or {}; y = s.get("sync") or {}
+n = s.get("node") or {}
 print("   node %s: %s" % (n.get("name", "?"), "up" if n.get("up") else "NOT UP"))
 print("   group: %d of %d machines answer" % (s["up"], s["nodes"]))
-print("   Syncthing: %s" % (y.get("device_id") or "NOT READY"))
 if s.get("problem"): print("   problem: " + s["problem"])
-sys.exit(0 if n.get("up") and y.get("device_id") else 1)' || die "the Pi isn't working yet; see above, and journalctl -u yggstore-hub on the Pi"
+sys.exit(0 if n.get("up") else 1)' || die "the Pi isn't working yet; see above, and journalctl -u yggstore-hub on the Pi"
 
 printf '\nDONE: %s is set up. Its page for users: http://%s.local:7490\n' "$NAME" "$NAME"
 ygg=$(ask "ip -6 -o addr show dev tun0 | grep -oE 'inet6 2[0-9a-f]{2}:[0-9a-f:]+' | head -1 | cut -d' ' -f2" 2>/dev/null || true)
