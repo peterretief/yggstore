@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -88,6 +89,13 @@ func cmdHub(ctx context.Context, args []string) error {
 	localName := fs.String("local-name", "mail", `also call the box NAME.local on its own network (through Avahi), for webmail at http://NAME.local/webmail; "" for none`)
 	sharedMail := fs.String("shared-mail", hub.DefaultShared, `shared mailboxes everyone on the box's network opens with no password, from http://mail.local/info; "" for none`)
 	sharedCopy := fs.String("shared-copy", "", `where shared mailboxes pass a copy of their mail on to, as "support=ADDRESS,sales=ADDRESS"`)
+	dnsPort := fs.String("dns", "53", `answer for the group's internal names (BOX.GROUP.internal, local.N) on this port of the box's address on its own network, passing other questions on; only devices on that network may ask; "" for none`)
+	webmailTLS := fs.String("webmail-tls", ":443", `also answer here over HTTPS, with a certificate the group's root signs (https://BOX.GROUP.internal/webmail, https://mail.local/webmail; docs/local-names.md); "" for none`)
+	mailIMAP := fs.String("mail-imap", ":993", `serve people's mailboxes to mail programs on the box's network (Outlook, Thunderbird): IMAP over TLS here, with the group's certificate (docs/mail.md); "" for none`)
+	mailSMTP := fs.String("mail-smtp", ":587", `and SMTP for sending from them, STARTTLS ("" for none)`)
+	mailSMTPS := fs.String("mail-smtps", ":465", `and SMTP over TLS from the start ("" for none)`)
+	mailDebug := fs.Bool("mail-debug", false, "log what mail programs say over IMAP, passwords blanked (to find why one won't work)")
+	mailRelay := fs.String("mail-relay", "", `the relay's Yggdrasil addresses (comma-separated), which pass on mail programs' connections from anywhere with a PROXY line (docs/mail.md)`)
 	webmailAddr := fs.String("webmail", ":80", `also answer here, for webmail on the box's own network (http://BOX.local/webmail); "" for only -listen`)
 	peersPath := fs.String("peers", defaultPeers(), "peer list"+peersHelp)
 	name := fs.String("name", hostname(), "this box's node, by name, if its address isn't found")
@@ -394,13 +402,78 @@ func cmdHub(ctx context.Context, args []string) error {
 		}
 	}
 	go hub.KeepLocalName(ctx, *localName, log.Printf)
+	if *dnsPort != "" && self != "" {
+		go hub.KeepLocalDNS(ctx, *peersPath, self, *dnsPort, log.Printf)
+	}
+	// The box's certificate for its own network, from the group's root,
+	// and the root itself for devices to download.
+	var localNames []string
+	if *localName != "" {
+		localNames = append(localNames, *localName+".local")
+	}
+	if hn, err := os.Hostname(); err == nil && hn != "" && !strings.Contains(hn, ".") {
+		localNames = append(localNames, strings.ToLower(hn)+".local")
+	}
+	certs := &hub.TLS{Dir: filepath.Join(filepath.Dir(*statePath), "tls"), PeersPath: *peersPath, Self: self, Local: localNames,
+		Client: &http.Client{Timeout: 7 * time.Minute}, Logf: log.Printf} // each request has its own shorter limit; Let's Encrypt can take minutes
+	webHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if certs.ServeRoot(w, r) {
+			return
+		}
+		h.Handler().ServeHTTP(w, r)
+	})
+	srv.Handler = webHandler // the root on the box's own port too
+	if *webmailTLS != "" && self != "" {
+		go certs.Keep(ctx)
+		if ln, err := net.Listen("tcp", *webmailTLS); err != nil {
+			log.Printf("hub: no webmail over HTTPS: %v", err)
+		} else {
+			tsrv := &http.Server{Handler: webHandler, ReadHeaderTimeout: 10 * time.Second,
+				TLSConfig: &tls.Config{GetCertificate: certs.GetCertificate, MinVersion: tls.VersionTLS12}}
+			go tsrv.ServeTLS(ln, "", "")
+			go func() { <-ctx.Done(); tsrv.Close() }()
+			log.Printf("hub: webmail over HTTPS on the box's network at https://BOX.GROUP.internal/webmail (devices trust the group's root from http://mail.local%s)", hub.RootCRTPath)
+		}
+	}
+	if self != "" && cfg.Users != nil && (*mailIMAP != "" || *mailSMTP != "" || *mailSMTPS != "") {
+		if *webmailTLS == "" {
+			go certs.Keep(ctx)
+		}
+		var relays []net.IP
+		for _, r := range strings.Split(*mailRelay, ",") {
+			if ip := net.ParseIP(strings.Trim(strings.TrimSpace(r), "[]")); ip != nil {
+				relays = append(relays, ip)
+			} else if strings.TrimSpace(r) != "" {
+				return fmt.Errorf("-mail-relay: %q isn't an address", r)
+			}
+		}
+		mp := cfg.Users.MailPrograms(certs, relays, *mailDebug)
+		for _, s := range []struct {
+			addr, what string
+			serve      func(context.Context, string) error
+		}{
+			{*mailIMAP, "IMAP (TLS)", mp.ServeIMAP},
+			{*mailSMTP, "SMTP (STARTTLS)", func(ctx context.Context, a string) error { return mp.ServeSMTP(ctx, a, false) }},
+			{*mailSMTPS, "SMTP (TLS)", func(ctx context.Context, a string) error { return mp.ServeSMTP(ctx, a, true) }},
+		} {
+			if s.addr == "" {
+				continue
+			}
+			go func() {
+				log.Printf("hub: mail programs on the box's network: %s on %s", s.what, s.addr)
+				if err := s.serve(ctx, s.addr); err != nil {
+					log.Printf("hub: no %s for mail programs: %v", s.what, err)
+				}
+			}()
+		}
+	}
 	if *webmailAddr != "" && *webmailAddr != *listen {
 		// The ordinary web port, if nothing else has it (a signs page, say):
 		// the same pages, so /webmail needs no port in its address.
 		if ln, err := net.Listen("tcp", *webmailAddr); err != nil {
 			log.Printf("hub: webmail only on %s: %v", *listen, err)
 		} else {
-			wsrv := &http.Server{Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
+			wsrv := &http.Server{Handler: webHandler, ReadHeaderTimeout: 10 * time.Second}
 			go wsrv.Serve(ln)
 			go func() { <-ctx.Done(); wsrv.Close() }()
 			log.Printf("hub: webmail on the box's network at http://BOX.local%s/webmail", strings.TrimPrefix(*webmailAddr, ":80"))
@@ -756,7 +829,7 @@ func cmdHubControl(ctx context.Context, args []string) error {
 		switch fs.Arg(1) {
 		case "add", "password":
 			var pw string
-			if _, err := hub.Update(ctx, *statePath, func(s *hub.HubState) error {
+			st, err := hub.Update(ctx, *statePath, func(s *hub.HubState) error {
 				if fs.Arg(1) == "add" {
 					p, err := s.AddPerson(name, filepath.Join(*dir, "users"))
 					if err != nil {
@@ -767,7 +840,8 @@ func cmdHubControl(ctx context.Context, args []string) error {
 				var err error
 				pw, err = s.SetTempPassword(name, time.Now())
 				return err
-			}); err != nil {
+			})
+			if err != nil {
 				return err
 			}
 			list, _ := peers.Load(*peersPath)
@@ -776,7 +850,7 @@ func cmdHubControl(ctx context.Context, args []string) error {
 				at = "this box's files page"
 			}
 			fmt.Printf("Give %s these yourself (by phone or in person, not by email):\n  sign in at %s\n  as         %s\n  password   %s\n",
-				name, at, hub.LoginOf(list, boxYggAddr(), name), pw)
+				name, at, hub.BoxLoginOf(list, boxYggAddr(), st, filepath.Join(*dir, "people"), name), pw)
 			fmt.Println("The password works for a week. At the first sign-in they choose their own.")
 			return nil
 		case "invite":

@@ -23,12 +23,13 @@ import (
 	"github.com/peterretief/yggstore/internal/dashboard"
 	"github.com/peterretief/yggstore/internal/devices"
 	"github.com/peterretief/yggstore/internal/files"
+	"github.com/peterretief/yggstore/internal/groupca"
 	"github.com/peterretief/yggstore/internal/invite"
 	"github.com/peterretief/yggstore/internal/light"
 	"github.com/peterretief/yggstore/internal/localstore"
 	"github.com/peterretief/yggstore/internal/mail"
-	"github.com/peterretief/yggstore/internal/maillog"
 	"github.com/peterretief/yggstore/internal/mailbridge"
+	"github.com/peterretief/yggstore/internal/maillog"
 	"github.com/peterretief/yggstore/internal/member"
 	"github.com/peterretief/yggstore/internal/mesh"
 	"github.com/peterretief/yggstore/internal/msg"
@@ -151,6 +152,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	startProfiling()
 	// Requests to other nodes go over whichever Yggdrasil this machine has.
 	yggnet.Install()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -196,6 +198,8 @@ func main() {
 		err = cmdHub(ctx, args)
 	case "mail":
 		err = cmdMail(ctx, args)
+	case "ca":
+		err = cmdCA(args)
 	case "app":
 		err = cmdApp(args)
 	case "repair":
@@ -531,6 +535,9 @@ func cmdServe(ctx context.Context, args []string) error {
 		Name: *name, NodeID: ip.String(), Transport: t, Peers: live, Customers: *customers, Messages: engine, Mesh: meshStatus, Web: webStatus,
 		MailOut: mailOutHandler(relay), Work: workOpt(work), Light: lightOpt(signin), SiteData: siteData, Version: versionString(), Member: memberLogin,
 		MailLog: mailLogOpt(mailLog),
+		CA: &groupca.Service{CA: &groupca.CA{Dir: filepath.Join(yggstoreHome(), "ca")}, Peers: live.List, Logf: log.Printf,
+			Public: &groupca.Public{Dir: filepath.Join(yggstoreHome(), "ca"), Logf: log.Printf,
+				DNS: cloudflareDNS{filepath.Join(yggstoreHome(), "cloudflare-api.token")}}},
 		LocalApp: &site.LocalRelay{Apps: site.LocalApps{Path: localAppsPath()}, Self: ip.String(), Log: log.Printf,
 			IsWebNode: knownWeb.Is},
 		Join: func(caller string, req invite.Request) (invite.Response, error) {

@@ -24,6 +24,18 @@ type msgState struct {
 	Members   []string     `json:"members"` // nodes you can message
 }
 
+// msgShown is how many messages the messages section lists.
+const msgShown = 50
+
+// forPeople reports whether a message is one to show a person. Mail
+// notices, name requests, the wallet's messages and working-copy notes
+// (sealed recovery-copy stubs a person's own places pass each other) are
+// between nodes.
+func forPeople(m msg.Stored) bool {
+	return m.Type != "mail" && m.Type != "mail-got" && m.Type != typeNameClaim && m.Type != typeNameAnswer &&
+		!strings.HasPrefix(m.Type, "ygg-") && !strings.HasPrefix(m.Topic, "workcopy/")
+}
+
 func (d *Dashboard) msgClient() (msg.Local, error) {
 	if d.cfg.MsgAPI == "" {
 		return msg.Local{}, errors.New("messaging is not set up for this dashboard")
@@ -51,17 +63,17 @@ func (d *Dashboard) handleMsgState(w http.ResponseWriter, r *http.Request) {
 		var st msg.Status
 		if st, err = l.Status(ctx); err == nil {
 			out.Status = &st
-			out.Messages, err = l.Latest(ctx, "", 50)
-			// Mail notices, name requests and the wallet's messages
-			// between nodes are for the nodes, not people.
+			// Ask for more than are shown: node-only messages can
+			// outnumber people's by far (working-copy notes come every
+			// few minutes).
+			out.Messages, err = l.Latest(ctx, "", 1000)
 			keep := []msg.Stored{}
 			for _, m := range out.Messages {
-				if m.Type != "mail" && m.Type != "mail-got" && m.Type != typeNameClaim && m.Type != typeNameAnswer &&
-					!strings.HasPrefix(m.Type, "ygg-") {
+				if forPeople(m) {
 					keep = append(keep, m)
 				}
 			}
-			out.Messages = keep
+			out.Messages = keep[max(0, len(keep)-msgShown):]
 		}
 	}
 	if err != nil {

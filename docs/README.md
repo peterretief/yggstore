@@ -37,6 +37,9 @@ Plans and the reasons behind them. Each page says what's built and what isn't.
 
 | Page | Status |
 | --- | --- |
+| [Everything is a file](everything-a-file.md) | proposed |
+| [Sites from the split: open any site on any machine](sites-from-the-split.md) | proposed |
+| [Names on a box's own network](local-names.md) | internal names built; sites and entries proposed |
 | [Developers and their clients](developer-areas.md) | proposed |
 | [Local apps: a public site with a private part](local-apps.md) | being built |
 | [Apps on yggstore: patterns for developers](app-patterns.md) | being built |

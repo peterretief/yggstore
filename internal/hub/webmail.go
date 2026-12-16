@@ -118,14 +118,15 @@ func (f *filesPage) webmailPerson(r *http.Request, now time.Time) (Person, bool)
 }
 
 // localHost is a Host a browser on the local network uses for the box: an
-// address, a .local name, or a bare name (which stops DNS rebinding from
-// elsewhere).
+// address, a .local name, a name under .internal (which only the box's own
+// nameserver answers, docs/local-names.md), or a bare name (which stops DNS
+// rebinding from elsewhere).
 func localHost(h string) bool {
 	if hh, _, err := net.SplitHostPort(h); err == nil {
 		h = hh
 	}
 	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
-	return net.ParseIP(h) != nil || strings.HasSuffix(h, ".local") || (h != "" && !strings.Contains(h, "."))
+	return net.ParseIP(h) != nil || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") || (h != "" && !strings.Contains(h, "."))
 }
 
 // onBoxNetwork says whether a request came straight from the box's own
@@ -279,7 +280,7 @@ func (f *filesPage) webmailSignIn(w http.ResponseWriter, r *http.Request, now ti
 	s.save()
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: webmailCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Expires: now.Add(webmailFor)})
+		Secure: r.TLS != nil, Expires: now.Add(webmailFor)})
 	http.Redirect(w, r, WebmailPath, http.StatusSeeOther)
 }
 

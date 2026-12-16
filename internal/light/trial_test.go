@@ -159,3 +159,18 @@ func TestSignInAtOwnDomain(t *testing.T) {
 		}
 	}
 }
+
+// Someone whose mail comes to an address of its own on the box signs in
+// with that address.
+func TestSignInWithMailAddress(t *testing.T) {
+	list := []peers.Peer{{Name: "desktop", Addr: "[201::1]:7400", Admin: true, Domain: "example.org"}, {Name: "box", Addr: "[200::2]:7400"}}
+	s := &Store{Dir: filepath.Join(t.TempDir(), "light"), Peers: func() []peers.Peer { return list }, Log: t.Logf}
+	pw := password.Chosen("long enough pw", time.Now())
+	s.SetPeople("box", []Person{{Name: "Kath", Web: true, Password: &pw, Mail: "kath@ngo.example"}, {Name: "alex", Web: true, Password: &pw}})
+	for login, want := range map[string]string{"kath@ngo.example": "Kath", "KATH@NGO.EXAMPLE": "Kath", "Kath@box": "Kath", "alex@ngo.example": ""} {
+		f, ok := s.byLogin(list, login)
+		if got := map[bool]string{true: f.Person.Name}[ok]; got != want {
+			t.Errorf("%s: got %q, want %q", login, got, want)
+		}
+	}
+}

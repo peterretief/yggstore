@@ -436,3 +436,44 @@ func (c *Cloudflare) call(ctx context.Context, method, path string, body, result
 	}
 	return nil
 }
+
+// AddTXT adds a TXT record (DNS only), such as a Let's Encrypt proof, and
+// returns a func that removes it again.
+func (c *Cloudflare) AddTXT(ctx context.Context, host, value string) (func(), error) {
+	zone, _, err := c.Zone(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var rec struct{ ID string }
+	body := map[string]any{"type": "TXT", "name": host, "content": `"` + value + `"`, "ttl": 60, "comment": "yggstore: Let's Encrypt proof, removed once used"}
+	if err := c.call(ctx, "POST", "/zones/"+zone+"/dns_records", body, &rec); err != nil {
+		return nil, err
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		c.call(ctx, "DELETE", "/zones/"+zone+"/dns_records/"+rec.ID, nil, nil)
+	}, nil
+}
+
+// A points host at ip (an A record, DNS only), unless it already does. It
+// leaves alone, and reports, a record of host that points elsewhere. It
+// reports whether it added the record.
+func (c *Cloudflare) A(ctx context.Context, host, ip, comment string) (bool, error) {
+	zone, _, err := c.Zone(ctx, host)
+	if err != nil {
+		return false, err
+	}
+	var records []struct{ Type, Content string }
+	if err := c.call(ctx, "GET", "/zones/"+zone+"/dns_records?name="+url.QueryEscape(host), nil, &records); err != nil {
+		return false, err
+	}
+	for _, r := range records {
+		if r.Type == "A" && r.Content == ip {
+			return false, nil
+		}
+		return false, fmt.Errorf("%s already has a DNS record (%s %s); delete it in the Cloudflare dashboard if %s should point at %s", host, r.Type, r.Content, host, ip)
+	}
+	rec := map[string]any{"type": "A", "name": host, "content": ip, "proxied": false, "ttl": 1, "comment": comment}
+	return true, c.call(ctx, "POST", "/zones/"+zone+"/dns_records", rec, nil)
+}

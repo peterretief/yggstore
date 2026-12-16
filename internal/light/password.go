@@ -65,7 +65,7 @@ func (s *Store) byLogin(list []peers.Peer, login string) (found, bool) {
 			if p.Password == nil {
 				continue
 			}
-			if strings.EqualFold(login, p.Name+"@"+box) || (p.Email != "" && strings.EqualFold(login, p.Email)) {
+			if strings.EqualFold(login, p.Name+"@"+box) || (p.Email != "" && strings.EqualFold(login, p.Email)) || (p.Mail != "" && strings.EqualFold(login, p.Mail)) {
 				return found{Box: box, Person: p}, true
 			}
 			if isOwn && ownBox.IP() == node && strings.EqualFold(ownName.Person, p.Name) {

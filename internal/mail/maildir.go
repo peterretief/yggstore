@@ -351,14 +351,51 @@ func (b *Box) scan() map[string]loc {
 
 // readMeta reads what the mailbox notes about a message: from .yggstore,
 // else (not yet filed) from beside its sealed copy.
+//
+// Notes read from .yggstore are kept in memory and read again only when
+// their file changes: listing a big mailbox read thousands of them each
+// time.
 func (b *Box) readMeta(id string) Meta {
-	var m Meta
-	data, err := os.ReadFile(b.metaPath(id, ".json"))
-	if err != nil {
-		data, _ = os.ReadFile(filepath.Join(b.Dir, id+".json"))
+	path := b.metaPath(id, ".json")
+	fi, err := os.Stat(path)
+	if err == nil {
+		key := metaKey{fi.ModTime().UnixNano(), fi.Size()}
+		b.mu.Lock()
+		c, ok := b.metas[id]
+		b.mu.Unlock()
+		if ok && c.key == key {
+			m := c.meta
+			m.Flags = slices.Clone(m.Flags)
+			return m
+		}
+		if data, err := os.ReadFile(path); err == nil {
+			var m Meta
+			json.Unmarshal(data, &m)
+			b.mu.Lock()
+			if b.metas == nil {
+				b.metas = map[string]cachedMeta{}
+			}
+			b.metas[id] = cachedMeta{key, m}
+			b.mu.Unlock()
+			m.Flags = slices.Clone(m.Flags)
+			return m
+		}
 	}
+	var m Meta
+	data, _ := os.ReadFile(filepath.Join(b.Dir, id+".json"))
 	json.Unmarshal(data, &m)
 	return m
+}
+
+// metaKey tells whether a notes file changed since it was read.
+type metaKey struct {
+	mtime int64
+	size  int64
+}
+
+type cachedMeta struct {
+	key  metaKey
+	meta Meta
 }
 
 func (b *Box) writeMetaFile(id string, m Meta) error {

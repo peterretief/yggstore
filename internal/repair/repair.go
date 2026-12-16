@@ -185,8 +185,15 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 			members = append(members, p)
 		}
 	}
+	var smallMu sync.Mutex
+	small := map[string]bool{} // Raspberry Pis: given no mail (see server.Info.Small)
 	answering := peers.Probe(ctx, members, func(ctx context.Context, p peers.Peer) error {
-		_, err := r.Client.Info(ctx, p.Addr)
+		info, err := r.Client.Info(ctx, p.Addr)
+		if err == nil && info.Small {
+			smallMu.Lock()
+			small[p.Addr] = true
+			smallMu.Unlock()
+		}
 		return err
 	})
 	if ctx.Err() != nil {
@@ -200,10 +207,14 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 	for _, p := range members {
 		leaving[p.Addr] = p.Leaving
 	}
+	var onlineForMail []peers.Peer // online, without the Pis
 	for _, p := range answering {
 		up[p.Addr] = true
 		if !p.Leaving {
 			online = append(online, p)
+			if !small[p.Addr] {
+				onlineForMail = append(onlineForMail, p)
+			}
 		}
 	}
 	st := r.load()
@@ -270,6 +281,7 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 		layout erasure.Layout
 		chunk  manifest.Chunk
 		lease  string
+		mail   bool // a message: its parts never go to a Pi
 	}
 	var items []item
 	chunks := map[string]work{}
@@ -288,7 +300,7 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 		}
 		items = append(items, item{path, m, info.ModTime()})
 		for _, ch := range m.Chunks {
-			chunks[chunkKey(ch)] = work{layout, ch, lease.ForKey(m.Key)}
+			chunks[chunkKey(ch)] = work{layout, ch, lease.ForKey(m.Key), isMail(m.FileName)}
 		}
 	}
 	rep.Items = len(items)
@@ -329,7 +341,11 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 					}
 				}
 			}
-			crowded := files.Crowded(w.layout, w.chunk, online, list)
+			targets := online
+			if w.mail {
+				targets = onlineForMail
+			}
+			crowded := files.Crowded(w.layout, w.chunk, targets, list)
 			jmu.Lock()
 			rep.Waiting += waiting
 			if len(bad) > 0 || len(move) > 0 || crowded {
@@ -350,6 +366,10 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 			return rep, ctx.Err()
 		}
 		out := j.w.chunk
+		online := online
+		if j.w.mail {
+			online = onlineForMail
+		}
 		if len(j.move) > 0 {
 			var n int
 			var err error
@@ -491,3 +511,7 @@ func Find(dirs ...string) []string {
 	}
 	return out
 }
+
+// isMail is whether a stored item is a message, by the name mail gives it
+// (mail.Box.Keep: "mail-ID"; a web node taking mail in: "mail").
+func isMail(name string) bool { return name == "mail" || strings.HasPrefix(name, "mail-") }

@@ -228,20 +228,7 @@ func (f *filesPage) site(w http.ResponseWriter, r *http.Request, p Person) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		group := ""
-		if hasAddress {
-			group = peers.MailAddress(pn.Name)
-		} else if len(ownDomains(list, ps.cfg.Self, p.Name)) == 0 && routedAddress(box) == "" {
-			group = localAddress(list, ps.cfg.Self, p.Name) // only to the group's people
-		}
-		sendFrom, err := chooseFrom(req.From, group, ownDomains(list, ps.cfg.Self, p.Name), routedAddress(box))
-		groupAddr := ""
-		if hasAddress {
-			groupAddr = peers.MailAddress(pn.Name)
-		}
-		if inside := insideAddresses(list, ps.cfg.Self, p.Name, groupAddr); err != nil && slices.Contains(inside, strings.ToLower(strings.TrimSpace(req.From))) {
-			sendFrom, err = strings.ToLower(strings.TrimSpace(req.From)), nil
-		}
+		sendFrom, err := fromFor(list, ps.cfg.Self, p, box, req.From)
 		if err != nil {
 			fail(err)
 			return
@@ -330,4 +317,23 @@ func routedAddress(box *mail.Box) string {
 		return ""
 	}
 	return a
+}
+
+// fromFor is the address person sends from when they ask for want ("":
+// their usual one): their group address, an inside address, their routed
+// address, or any address at a domain of their own. Anything else is
+// refused, so no one on a box sends as someone else.
+func fromFor(list []peers.Peer, self string, p Person, box *mail.Box, want string) (string, error) {
+	pn, hasAddress := peers.PersonNameOf(list, self, p.Name)
+	group, groupAddr := "", ""
+	if hasAddress {
+		group, groupAddr = peers.MailAddress(pn.Name), peers.MailAddress(pn.Name)
+	} else if len(ownDomains(list, self, p.Name)) == 0 && routedAddress(box) == "" {
+		group = localAddress(list, self, p.Name) // only to the group's people
+	}
+	from, err := chooseFrom(want, group, ownDomains(list, self, p.Name), routedAddress(box))
+	if inside := insideAddresses(list, self, p.Name, groupAddr); err != nil && slices.Contains(inside, strings.ToLower(strings.TrimSpace(want))) {
+		from, err = strings.ToLower(strings.TrimSpace(want)), nil
+	}
+	return from, err
 }

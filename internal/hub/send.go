@@ -155,21 +155,25 @@ func (f *filesPage) send(ctx context.Context, p Person, from string, box *mail.B
 		err = mail.Send(ctx, ps.cfg.Client, online, raw, rcpts)
 	}
 	if err != nil {
-		// Not sent: it doesn't count.
-		Update(ctx, f.u.cfg.StatePath, func(s *HubState) error {
-			if i := s.person(p.Name); i >= 0 {
-				q := &s.People[i]
-				for range len(rcpts) {
-					if j := slices.Index(q.Sent, now.Unix()); j >= 0 {
-						q.Sent = slices.Delete(q.Sent, j, j+1)
-					}
-				}
-			}
-			return nil
-		})
+		unreserve(ctx, f.u.cfg.StatePath, p.Name, len(rcpts), now) // not sent: it doesn't count
 		return fmt.Errorf("It couldn't be sent just now: %w", err)
 	}
 	box.KeepSent(ctx, ps.cfg.Client, online, raw)
 	f.u.cfg.Logf("hub: %s sent mail from %s to %s (%q)", p.Name, from, strings.Join(all, ", "), req.Subject)
 	return nil
+}
+
+// unreserve takes back what reserve counted for a message not sent.
+func unreserve(ctx context.Context, statePath, person string, n int, at time.Time) {
+	Update(ctx, statePath, func(s *HubState) error {
+		if i := s.person(person); i >= 0 {
+			q := &s.People[i]
+			for range n {
+				if j := slices.Index(q.Sent, at.Unix()); j >= 0 {
+					q.Sent = slices.Delete(q.Sent, j, j+1)
+				}
+			}
+		}
+		return nil
+	})
 }

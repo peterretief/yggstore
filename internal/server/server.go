@@ -54,6 +54,9 @@ type Info struct {
 	Hostname string   `json:"hostname,omitempty"`
 	Version  string   `json:"version,omitempty"`
 	LAN      []string `json:"lan,omitempty"`
+	// Small says the node runs on a Raspberry Pi: it holds files, but is
+	// given no mail (see mail.online).
+	Small bool `json:"small,omitempty"`
 }
 
 // RenewRequest renews leases (see package lease): the tokens of stubs the
@@ -123,6 +126,11 @@ type Options struct {
 	// other web nodes and gives them to members (/v1/mail-log/…; see
 	// package maillog).
 	MailLog interface {
+		Serve(w http.ResponseWriter, r *http.Request, caller string) bool
+	}
+	// CA, if set, answers boxes' certificate requests with the group's root
+	// (package groupca), on the machine that holds it.
+	CA interface {
 		Serve(w http.ResponseWriter, r *http.Request, caller string) bool
 	}
 	// Version is the node's yggstore, reported in its info.
@@ -238,6 +246,9 @@ func Handler(store localstore.Store, opts Options) http.Handler {
 		if opts.MailLog != nil && opts.MailLog.Serve(w, r, caller) {
 			return
 		}
+		if opts.CA != nil && opts.CA.Serve(w, r, caller) {
+			return
+		}
 		switch {
 		case r.URL.Path == "/v1/info" && r.Method == http.MethodGet:
 			count, used, err := store.Stats()
@@ -249,6 +260,7 @@ func Handler(store localstore.Store, opts Options) http.Handler {
 				Transport: opts.Transport.Name(), UsedBytes: used, QuotaBytes: store.Quota(),
 				ShardCount: count, StartedAt: started, Customers: opts.Customers, Version: opts.Version, LAN: LANAddrs()}
 			info.Hostname, _ = os.Hostname()
+			info.Small = smallMachine
 			if opts.Peers != nil {
 				info.PeersHash = opts.Peers.Hash()
 			}

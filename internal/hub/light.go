@@ -512,7 +512,7 @@ func (u *Users) pushLight(ctx context.Context) {
 		if fi, err := os.Stat(u.cfg.StatePath); err == nil && !fi.ModTime().Equal(lastMod) {
 			if st, err := Load(u.cfg.StatePath); err == nil {
 				lastMod = fi.ModTime()
-				b, _ := json.Marshal(st.LightPeople())
+				b, _ := json.Marshal(u.withMail(st.LightPeople()))
 				if !bytes.Equal(b, lastSent) {
 					lastSent, changed = b, true
 				}
@@ -547,4 +547,25 @@ func (u *Users) pushLight(ctx context.Context) {
 		case <-u.lightKick:
 		}
 	}
+}
+
+// withMail adds the address each person's mail comes to on the box, for
+// signing in on the web with it.
+func (u *Users) withMail(lp light.People) light.People {
+	ps := u.cfg.People
+	if ps == nil {
+		return lp
+	}
+	st, err := Load(u.cfg.StatePath)
+	if err != nil {
+		return lp
+	}
+	for i, p := range lp.People {
+		if j := st.person(p.Name); j >= 0 {
+			if box, err := ps.Mailbox(st.People[j]); err == nil {
+				lp.People[i].Mail = routedAddress(box)
+			}
+		}
+	}
+	return lp
 }

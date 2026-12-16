@@ -44,6 +44,7 @@ type Bridge struct {
 	Log  func(string, ...any)
 
 	updates chan backend.Update
+	user    string // whose changes these are, when one server serves several mailboxes (Accounts); "" for everyone
 	syncMu  sync.Mutex
 	told    map[string][]uint32 // per folder, the UIDs mail programs know of
 	cacheMu sync.Mutex
@@ -89,9 +90,7 @@ func (b *Bridge) ServeIMAP(ctx context.Context, addr string) error {
 		return err
 	}
 	b.updates = make(chan backend.Update, 64)
-	for _, f := range b.Box.Folders() { // what clients see from the start
-		b.sync(f)
-	}
+	b.syncAll() // what clients see from the start
 	s := imapserver.New((*imapBackend)(b))
 	s.Addr = addr
 	s.AllowInsecureAuth = true // on this machine only (see Loopback)
@@ -114,15 +113,36 @@ func (b *Bridge) ServeIMAP(ctx context.Context, addr string) error {
 
 // watch tells mail programs about changes made elsewhere: mail the node
 // collects in the background, messages deleted from the dashboard.
+//
+// It looks at the mailbox's stamp first and reads the messages only when
+// that changed: reading every message every few seconds kept a machine
+// with a big mailbox busy.
 func (b *Bridge) watch(ctx context.Context) {
+	last := b.Box.Stamp()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(3 * time.Second):
 		}
-		for _, f := range b.Box.Folders() {
-			b.sync(f)
+		now := b.Box.Stamp()
+		if now == last {
+			continue
+		}
+		last = now // taken before reading, so a change made meanwhile is seen next time
+		b.syncAll()
+	}
+}
+
+// syncAll syncs every folder, reading the mailbox once.
+func (b *Bridge) syncAll() {
+	uids, err := b.Box.FolderUIDs()
+	if err != nil {
+		return
+	}
+	for _, f := range b.Box.Folders() {
+		if u, ok := uids[f]; ok {
+			b.syncUIDs(f, u)
 		}
 	}
 }
@@ -140,6 +160,11 @@ func (b *Bridge) sync(folder string) {
 	for i, e := range entries {
 		now[i] = e.UID
 	}
+	b.syncUIDs(folder, now)
+}
+
+// syncUIDs is sync with the folder's UIDs (in order) already read.
+func (b *Bridge) syncUIDs(folder string, now []uint32) {
 	b.syncMu.Lock()
 	defer b.syncMu.Unlock()
 	was, known := b.told[folder]
@@ -152,13 +177,13 @@ func (b *Bridge) sync(folder string) {
 	}
 	for i := len(was) - 1; i >= 0; i-- { // highest first: each shifts those after it
 		if _, found := slices.BinarySearch(now, was[i]); !found {
-			b.send(&backend.ExpungeUpdate{Update: backend.NewUpdate("", folder), SeqNum: uint32(i + 1)})
+			b.send(&backend.ExpungeUpdate{Update: backend.NewUpdate(b.user, folder), SeqNum: uint32(i + 1)})
 		}
 	}
 	if len(now) > 0 && (len(was) == 0 || now[len(now)-1] > was[len(was)-1]) {
 		status := imap.NewMailboxStatus(folder, []imap.StatusItem{imap.StatusMessages})
 		status.Messages = uint32(len(now))
-		b.send(&backend.MailboxUpdate{Update: backend.NewUpdate("", folder), MailboxStatus: status})
+		b.send(&backend.MailboxUpdate{Update: backend.NewUpdate(b.user, folder), MailboxStatus: status})
 	}
 }
 
@@ -525,7 +550,7 @@ func (m *mailbox) UpdateMessagesFlags(uid bool, seqset *imap.SeqSet, op imap.Fla
 		}
 		upd := imap.NewMessage(seqs[i], []imap.FetchItem{imap.FetchFlags, imap.FetchUid})
 		upd.Flags, upd.Uid = e.Flags, e.UID
-		m.b.send(&backend.MessageUpdate{Update: backend.NewUpdate("", m.name), Message: upd})
+		m.b.send(&backend.MessageUpdate{Update: backend.NewUpdate(m.b.user, m.name), Message: upd})
 	}
 	return nil
 }

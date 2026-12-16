@@ -417,9 +417,13 @@ func (s *Sync) apply(ctx context.Context, e maillog.Entry, c Change) (bool, erro
 	}
 	_, here := b.find(c.ID)
 	pendingHere := slices.ContainsFunc(b.pending(), func(p Change) bool { return p.ID == c.ID })
+	archived := b.archived(c.ID)
 	unlock()
 	if pendingHere {
 		return false, nil // a change made here is on its way, and comes after
+	}
+	if archived {
+		return false, nil // archived on this device (see archive.go): left alone
 	}
 	switch c.Op {
 	case "add":

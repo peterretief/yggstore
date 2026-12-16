@@ -155,6 +155,74 @@ with read and flagged marks. Emptying Trash deletes a message from the
 group for good. Use `-imap` and `-smtp` on `yggstore dashboard` to change
 the ports (`""` turns one off).
 
+### Outlook and other mail programs on a box's network
+
+Someone with a mailbox on a box can use Outlook, Thunderbird or a phone's
+mail app on the box's own network. The box serves IMAP and SMTP over TLS,
+with the certificate the group's root signs for it
+([local names](local-names.md#https-with-the-groups-own-certificates)),
+and only to machines on its network.
+
+1. Trust the group's root on the device once (the steps are on that page).
+2. Choose your own password first, by signing in to webmail once: a
+   temporary password doesn't work in a mail program.
+3. Add the account with these settings:
+
+   | | |
+   |---|---|
+   | Account type | IMAP |
+   | Incoming server | `mail.local` (or `BOX.GROUP.internal`), port **993**, SSL/TLS |
+   | Outgoing server | the same name, port **465**, SSL/TLS (or **587**, STARTTLS, where the box has it free) |
+   | User name | your address, or your name on the box |
+   | Password | your webmail password |
+
+#### Away from the box's network
+
+A laptop that travels reaches its box through the relay, at a name of the
+client's own domain such as `mail.ngoacademy.co.za`, with a certificate
+from Let's Encrypt, so there is nothing to install or trust on the laptop:
+
+1. On the admin's machine, give the name to the box the person's mailbox
+   is on, and point it at the relay:
+   `yggstore ca public give mail.example.org localbox-004 -a RELAY-IP`.
+   The box asks for its certificate within the hour; the admin's node gets
+   it from Let's Encrypt, proving the name with a DNS record in Cloudflare
+   (`~/.yggstore/cloudflare-api.token` needs DNS edit for the domain). The
+   box's key never leaves it, and it renews a month before the end.
+2. On the relay, HAProxy passes ports 993 and 465 to the box over
+   Yggdrasil with `send-proxy`, and its firewall lets them in.
+3. On the box, its Yggdrasil firewall lets the relay's address reach 993
+   and 465, and `yggstore hub -mail-relay RELAY-YGGDRASIL-ADDRESS` believes
+   the relay's PROXY line about who is connecting (so the limit on wrong
+   passwords is per person, not for everyone at once).
+
+In Outlook the server is then `mail.example.org`, port 993 SSL/TLS in and
+465 SSL/TLS or 587 STARTTLS out, everywhere. (Where the box's 587 is taken,
+by Postfix say, the box takes STARTTLS on another port, `-mail-smtp :1587`,
+and the relay passes its 587 there.) The TLS is between Outlook and the box: the
+relay only passes it on.
+
+The box only sends from your own addresses, and counts what you send
+against the same daily limit as webmail. `yggstore hub -mail-imap`,
+`-mail-smtps` and `-mail-smtp` change the ports (`""` turns one off).
+
+## Old mail: archive it
+
+A big mailbox keeps a machine busy. Mail older than 90 days can be packed
+into compressed files and taken out of the mailbox on this machine:
+
+    yggstore mail archive            # -days 90 by default
+
+Each folder's old mail goes into `~/.yggstore/mail-archive/FOLDER/YYYY-MM.tar.zst`
+(the messages and their notes; open one with `zstd -dc FILE | tar -t`).
+Nothing reads the archive afterwards. It is this machine's own tidying: the
+web nodes and your other devices keep their copies, and the mailbox's log
+never brings archived messages back here. Stop the dashboard while it runs.
+
+Mail that only has a stub here (after a recovery) is fetched back from the
+group only while the machine is idle, 20 messages at a time. Mail is never
+stored on a Raspberry Pi: Pis keep their files but take no mail.
+
 ## Addresses for members
 
 Every name the group gives is an address and a website: `anna@example.org`

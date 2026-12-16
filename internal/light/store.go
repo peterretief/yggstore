@@ -58,6 +58,10 @@ type Person struct {
 	// Email is the address they made their account with (a trial
 	// account), which they may sign in with too.
 	Email string `json:"email,omitempty"`
+	// Mail is the address their mail comes to on the box, if it has one
+	// of its own (such as kath@ngoacademy.example), which they may sign in
+	// with too.
+	Mail string `json:"mail,omitempty"`
 	// Recovery is their recovery ID: the web nodes' record of their
 	// latest recovery copy, for their files while the box is off.
 	Recovery string `json:"recovery,omitempty"`

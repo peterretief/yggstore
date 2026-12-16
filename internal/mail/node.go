@@ -20,6 +20,7 @@ import (
 	"github.com/peterretief/yggstore/internal/atomicfile"
 	"github.com/peterretief/yggstore/internal/client"
 	"github.com/peterretief/yggstore/internal/files"
+	"github.com/peterretief/yggstore/internal/idle"
 	"github.com/peterretief/yggstore/internal/maillog"
 	"github.com/peterretief/yggstore/internal/manifest"
 	"github.com/peterretief/yggstore/internal/msg"
@@ -74,8 +75,9 @@ type Node struct {
 	mu        sync.Mutex
 	st        state
 	wake      chan struct{}
-	refillErr string      // the last refill error logged, so it is logged once
-	refused   []time.Time // addresses the Worker was told are no one's, in the last day
+	refillErr string       // the last refill error logged, so it is logged once
+	cpu       idle.Sampler // refills wait for an idle machine
+	refused   []time.Time  // addresses the Worker was told are no one's, in the last day
 }
 
 type state struct {
@@ -218,6 +220,9 @@ func (n *Node) handle(s msg.Stored) {
 	}
 }
 
+// refillBatch is how many messages one round of refilling fetches at most.
+const refillBatch = 20
+
 func (n *Node) boxPath(id, ext string) string { return filepath.Join(n.Box, id+ext) }
 
 // collected is whether the mailbox has a message: its stub is written
@@ -296,10 +301,11 @@ func (n *Node) work(ctx context.Context) {
 		n.mu.Unlock()
 	}
 	// Messages the mailbox has only a stub for (after recovery) are
-	// fetched from the group.
-	if n.Box != "" {
+	// fetched from the group: only while the machine is idle, and a few
+	// at a time, so a big gap never floods the machine or the network.
+	if n.Box != "" && n.cpu.Idle() {
 		box := &Box{Dir: n.Box}
-		if got, err := box.Refill(ctx, n.Client); err != nil {
+		if got, err := box.RefillAtMost(ctx, n.Client, refillBatch); err != nil {
 			if msg := err.Error(); msg != n.refillErr {
 				n.refillErr = msg
 				n.logf("mail: fetching messages back from the group: %v (will retry)", err)
@@ -426,6 +432,8 @@ func (n *Node) atMembers(m manifest.Manifest) bool {
 func (n *Node) online(ctx context.Context) []peers.Peer { return online(ctx, n.Client, n.Peers()) }
 
 // online is the members (not gateways) that answer, to store mail on.
+// Raspberry Pis (those that say they are Small) are left out: mail is
+// never stored on them.
 func online(ctx context.Context, c client.Client, all []peers.Peer) []peers.Peer {
 	var list []peers.Peer
 	for _, p := range all {
@@ -434,10 +442,15 @@ func online(ctx context.Context, c client.Client, all []peers.Peer) []peers.Peer
 		}
 	}
 	return peers.Online(ctx, list, func(ctx context.Context, p peers.Peer) error {
-		_, err := c.Info(ctx, p.Addr)
+		info, err := c.Info(ctx, p.Addr)
+		if err == nil && info.Small {
+			return errSmall
+		}
 		return err
 	})
 }
+
+var errSmall = errors.New("a Raspberry Pi: no mail on it")
 
 // ServeHTTP answers the Worker, which sends the token. POST IngestPath?node=ID
 // takes a sealed message; it answers only once the message is stored in the

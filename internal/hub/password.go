@@ -2,9 +2,11 @@ package hub
 
 import (
 	"errors"
+	"path/filepath"
 	"time"
 
 	"github.com/peterretief/yggstore/internal/light"
+	"github.com/peterretief/yggstore/internal/mail"
 	"github.com/peterretief/yggstore/internal/password"
 	"github.com/peterretief/yggstore/internal/peers"
 )
@@ -86,4 +88,18 @@ func SignInAt(list []peers.Peer) string {
 		return "https://" + light.Host + "." + d
 	}
 	return ""
+}
+
+// BoxLoginOf is what person on a box signs in with: the address their
+// mail comes to on the box, if it has one of its own (a client's
+// kath@ngoacademy.example, say), else as LoginOf. peopleDir is the box's
+// people folder.
+func BoxLoginOf(list []peers.Peer, node string, st HubState, peopleDir, person string) string {
+	if p, ok := st.PersonNamed(person); ok && p.Folder != "" {
+		box := &mail.Box{Dir: filepath.Join(peopleDir, p.Folder, "mail")}
+		if a := routedAddress(box); a != "" {
+			return a
+		}
+	}
+	return LoginOf(list, node, person)
 }

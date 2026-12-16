@@ -97,3 +97,18 @@ func TestMessagesThroughTheNode(t *testing.T) {
 		t.Fatal("send without the dashboard's header was accepted")
 	}
 }
+
+func TestWorkCopyNotesAreHidden(t *testing.T) {
+	note := msg.Stored{Message: msg.Message{Topic: "workcopy/604c1885c1149447", Type: "application/json", Body: `{"yggstore_share":"1"}`}}
+	if forPeople(note) {
+		t.Fatal("a working-copy note is listed for people")
+	}
+	for _, m := range []msg.Stored{
+		{Message: msg.Message{Body: "hello"}},
+		{Message: msg.Message{Topic: "notes", Body: "hello"}},
+	} {
+		if !forPeople(m) {
+			t.Fatalf("%+v is hidden", m.Message)
+		}
+	}
+}

@@ -37,6 +37,9 @@ const mailUsage = `yggstore mail: the group's email (see docs/mail.md)
   yggstore mail send -to ADDRESSES -subject TEXT [-cc ...] [-bcc ...] < BODY
                                   send a plain-text message from your address
   yggstore mail bridge            settings for Thunderbird or another mail program
+  yggstore mail archive [-days 90]   pack mail older than that into compressed files
+                                  (~/.yggstore/mail-archive/FOLDER/YYYY-MM.tar.zst) and
+                                  take it out of the mailbox, on this machine only
 
 Options: -mailbox ~/.yggstore/mail, -sharing-key ~/.yggstore/sharing.key,
 -peers (send).
@@ -66,6 +69,8 @@ func cmdMail(ctx context.Context, args []string) error {
 	})
 	auto := fs.Bool("auto", false, "a program sends it, not a person: marked Auto-Submitted, so nothing answers it or passes it on (send)")
 	fromFlag := fs.String("from", "", "send as this address, if it's this node's: your internal one (NAME@GROUP.internal, which stays in the group), or an app's (send)")
+	days := fs.Int("days", 90, "archive mail older than this many days (archive)")
+	archiveDir := fs.String("archive", filepath.Join(yggstoreHome(), "mail-archive"), "where archived mail goes (archive)")
 	fs.Parse(args[1:])
 	box := func() (*mail.Box, error) {
 		id, err := share.Load(*keyPath)
@@ -76,6 +81,13 @@ func cmdMail(ctx context.Context, args []string) error {
 	}
 
 	switch sub {
+	case "archive":
+		if *days < 1 {
+			return errors.New("-days must be at least 1")
+		}
+		n, err := (&mail.Box{Dir: *boxDir}).Archive(time.Now().AddDate(0, 0, -*days), *archiveDir)
+		fmt.Printf("Archived %d messages into %s\n", n, *archiveDir)
+		return err
 	case "domain-folders":
 		b := &mail.Box{Dir: *boxDir}
 		if fs.NArg() > 0 {

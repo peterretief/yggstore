@@ -37,8 +37,9 @@ type Box struct {
 	Journal bool
 
 	mu      sync.Mutex
-	cache   map[string]Summary // by ID; messages don't change
-	foreign map[string]bool    // sealed messages beside it that its key doesn't open
+	cache   map[string]Summary    // by ID; messages don't change
+	foreign map[string]bool       // sealed messages beside it that its key doesn't open
+	metas   map[string]cachedMeta // notes read from .yggstore (see readMeta)
 }
 
 // Summary is one message in a list.
@@ -194,6 +195,12 @@ func (b *Box) Attachment(id string, n int) (Attachment, []byte, error) {
 // were. It returns how many it fetched; a message it couldn't fetch is
 // tried again next time.
 func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
+	return b.RefillAtMost(ctx, c, 0)
+}
+
+// RefillAtMost is Refill trying at most max messages (0: all), so a big
+// gap is filled a little at a time.
+func (b *Box) RefillAtMost(ctx context.Context, c client.Client, max int) (int, error) {
 	stubs := map[string]string{} // ID: stub path
 	for _, dir := range []string{filepath.Join(b.Dir, metaDir), b.Dir} {
 		ents, _ := os.ReadDir(dir)
@@ -210,13 +217,21 @@ func (b *Box) Refill(ctx context.Context, c client.Client) (int, error) {
 	}
 	unlock := b.lock()
 	have := b.scan()
+	archived := b.loadArchived()
 	unlock()
-	n := 0
+	n, tried := 0, 0
 	var firstErr error
 	for id, stubPath := range stubs {
 		if _, ok := have[id]; ok {
 			continue
 		}
+		if archived[id] {
+			continue // archived on this device (see archive.go): left alone
+		}
+		if max > 0 && tried >= max {
+			break
+		}
+		tried++
 		sealed := filepath.Join(b.Dir, id+".sealed")
 		if _, err := os.Stat(sealed); err == nil {
 			continue
