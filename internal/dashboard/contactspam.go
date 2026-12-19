@@ -19,7 +19,9 @@ import (
 // and those that look like spam go to Junk, where they stay unforwarded.
 // Nothing is deleted: a message moved back out of Junk is left alone, and
 // forwarded then. The senders of contact messages in Junk are spam's too:
-// their next messages go straight there.
+// their next messages go straight there. So do all of those of the senders
+// listed in .spam-senders beside the sites (an address, or @domain, a line),
+// even ones looked at already.
 
 type contactSpamState struct {
 	Checked []string `json:"checked"` // messages looked at already
@@ -29,11 +31,34 @@ const spamKeep = 5000 // messages remembered as looked at
 
 type spamCache struct {
 	mu      sync.Mutex
-	replyTo map[string]string // message ID → its Reply-To address, for those in Junk
+	replyTo map[string]string // message ID → its Reply-To address
 }
 
 func (d *Dashboard) contactSpamPath() string {
 	return filepath.Join(d.cfg.SitesDir, ".contact-spam.json")
+}
+
+// blockedSenders reads .spam-senders: addresses and @domains, a line each.
+func (d *Dashboard) blockedSenders() map[string]bool {
+	b, err := os.ReadFile(filepath.Join(d.cfg.SitesDir, ".spam-senders"))
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.ToLower(strings.TrimSpace(l)); l != "" && !strings.HasPrefix(l, "#") {
+			out[l] = true
+		}
+	}
+	return out
+}
+
+func blocked(list map[string]bool, addr string) bool {
+	if addr == "" || len(list) == 0 {
+		return false
+	}
+	_, domain, _ := strings.Cut(addr, "@")
+	return list[addr] || list["@"+domain]
 }
 
 // contactSite is the website a contact form message came from, or "".
@@ -86,31 +111,48 @@ func (d *Dashboard) fileContactSpam(box *mail.Box) (int, error) {
 		checked[id] = true
 	}
 
+	block := d.blockedSenders()
 	d.spam.mu.Lock()
 	if d.spam.replyTo == nil {
 		d.spam.replyTo = map[string]string{}
 	}
-	junkFrom := map[string]bool{}
-	for _, s := range msgs {
-		if s.Folder != mail.Junk || contactSite(s.From) == "" {
-			continue
-		}
-		a, ok := d.spam.replyTo[s.ID]
+	senderOf := func(id string) string {
+		a, ok := d.spam.replyTo[id]
 		if !ok {
-			m, err := box.Read(s.ID)
+			m, err := box.Read(id)
 			if err != nil {
-				continue
+				return ""
 			}
 			a = address(m.ReplyTo)
-			d.spam.replyTo[s.ID] = a
+			d.spam.replyTo[id] = a
 		}
-		if a != "" {
-			junkFrom[a] = true
+		return a
+	}
+	junkFrom := map[string]bool{}
+	var blockedIDs []string // looked at already, but from a blocked sender
+	for _, s := range msgs {
+		if contactSite(s.From) == "" {
+			continue
+		}
+		switch {
+		case s.Folder == mail.Junk:
+			if a := senderOf(s.ID); a != "" {
+				junkFrom[a] = true
+			}
+		case checked[s.ID] && len(block) > 0:
+			if blocked(block, senderOf(s.ID)) {
+				blockedIDs = append(blockedIDs, s.ID)
+			}
 		}
 	}
 	d.spam.mu.Unlock()
 
 	moved, changed := 0, false
+	for _, id := range blockedIDs {
+		if box.Move(id, mail.Junk) == nil {
+			moved++
+		}
+	}
 	for _, s := range msgs {
 		host := contactSite(s.From)
 		if host == "" || checked[s.ID] || s.Sent || s.Error != "" {
@@ -121,7 +163,11 @@ func (d *Dashboard) fileContactSpam(box *mail.Box) (int, error) {
 			if err != nil {
 				continue // not here yet: next time
 			}
-			if spam, why := contactSpam(host, m, junkFrom); spam {
+			spam, why := contactSpam(host, m, junkFrom)
+			if !spam && blocked(block, address(m.ReplyTo)) {
+				spam, why = true, "its sender is on the blocked list"
+			}
+			if spam {
 				if err := box.Move(s.ID, mail.Junk); err != nil {
 					continue
 				}

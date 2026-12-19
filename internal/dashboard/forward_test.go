@@ -217,4 +217,11 @@ func TestContactSpamNotForwarded(t *testing.T) {
 	if folder(again) == mail.Junk || sentCount() != 2 {
 		t.Fatalf("rescued message: in %s, %d forwarded", folder(again), sentCount())
 	}
+
+	// A sender on the blocked list: all of theirs go, even those looked at.
+	os.WriteFile(filepath.Join(d.cfg.SitesDir, ".spam-senders"), []byte("# robots\n@mail.example.ru\n"), 0o600)
+	d.forwardAll(ctx)
+	if folder(again) != mail.Junk || folder(real) == mail.Junk {
+		t.Fatalf("blocked: the rescued message in %s, the question in %s", folder(again), folder(real))
+	}
 }

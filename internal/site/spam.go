@@ -55,9 +55,12 @@ var (
 		"free spins", "kazino", "aviator oyunu", "betting", "jackpot", "promocode", "harem",
 	}
 	// A robot's made-up name: "MichaelSob" with "MichaelSobXF", "AlanKitGM".
-	botSuffix  = regexp.MustCompile(`[a-z][A-Z]{2}$`)
-	cyrillic   = regexp.MustCompile(`\p{Cyrillic}`)
-	han        = regexp.MustCompile(`\p{Han}`)
+	botSuffix = regexp.MustCompile(`[a-z][A-Z]{2}$`)
+	cyrillic  = regexp.MustCompile(`\p{Cyrillic}`)
+	han       = regexp.MustCompile(`\p{Han}`)
+	// Scripts the robots that ask "your price?" in every language use,
+	// and the group's sites' customers don't.
+	farScript  = regexp.MustCompile(`[\p{Georgian}\p{Armenian}\p{Thai}\p{Hangul}\p{Hiragana}\p{Katakana}\p{Khmer}\p{Lao}\p{Myanmar}\p{Sinhala}\p{Tibetan}\p{Mongolian}]`)
 	letter     = regexp.MustCompile(`\p{L}`)
 	digits     = regexp.MustCompile(`[0-9]`)
 	longWord   = regexp.MustCompile(`\b[a-z]{16,}\b`)
@@ -243,6 +246,8 @@ func suspicion(site string, fields []field) (int, []string) {
 			add(4, "written in Russian")
 		} else if h := len(han.FindAllString(text, -1)); h >= 10 && h*3 >= l {
 			add(4, "written in Chinese")
+		} else if f := len(farScript.FindAllString(text, -1)); f >= 5 {
+			add(4, "written in a script nobody here writes")
 		}
 	}
 	for _, m := range linkRe.FindAllStringSubmatch(text, -1) {

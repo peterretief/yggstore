@@ -73,6 +73,7 @@ func TestLooksLikeSpam(t *testing.T) {
 			"message: Hi, I can't get a hold of you, I have attached the proof of payment as requested. Please deliver ASAP https://files.example/x"), true},
 		{"random letters", msg("name: Stevenbib", "email: s@gmx.example", "message: Gfihudwgfyehjwowjifwhu fuehiqokewwfueiweqijwihrwu ifwiqdjwrhwijwijwirhwu diode.co.za"), true},
 		{"only WordPress's field", msg("ak_js: 1793578947523"), true},
+		{"a price question in Georgian", msg("name: Robertirobe", "email: r@gmail.example", "message:", "Hi, მინდოდა ვიცოდე თქვენი ფასი.", ""), true},
 		{"Azerbaijani casino", msg("firstName: Mn", "lastName: a_rcMn", "number: 2919172", "email: x@zapovedniki.com",
 			"message: Aviator oyunu oynamaq istəyənlərə bu oyun haqqında bir neçə məsləhət"), true},
 
