@@ -181,6 +181,9 @@ func (d *Dashboard) fileContactSpam(box *mail.Box) (int, error) {
 		st.Checked = append(st.Checked, s.ID)
 		changed = true
 	}
+	if len(blockedIDs) > 0 && moved > 0 {
+		d.event("info", fmt.Sprintf("websites: put %d contact form message(s) from blocked senders in Junk", len(blockedIDs)))
+	}
 	if !changed {
 		return moved, nil
 	}
