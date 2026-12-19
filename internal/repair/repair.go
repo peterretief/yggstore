@@ -98,6 +98,9 @@ type Report struct {
 	Spread   int // shards copied off crowded machines onto others
 	Rewrote  int // stubs rewritten with the new places
 	Waiting  int // shards on nodes down, but not for long enough yet
+	// Urgent counts chunks one machine from loss, whose shards on nodes
+	// down were rebuilt without waiting for Grace.
+	Urgent   int
 	Renewed  int // nodes whose leases were renewed
 	Problems []string
 }
@@ -204,8 +207,10 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 	up := map[string]bool{}
 	var online []peers.Peer
 	leaving := map[string]bool{}
+	machineOf := map[string]string{}
 	for _, p := range members {
 		leaving[p.Addr] = p.Leaving
+		machineOf[p.Addr] = p.Machine()
 	}
 	var onlineForMail []peers.Peer // online, without the Pis
 	for _, p := range answering {
@@ -322,24 +327,36 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var bad, move []int
-			waiting := 0
+			var bad, move, down []int
+			var present []string // the machines of the shards that are there
 			for i, ref := range w.chunk.Shards {
 				switch {
 				case gone(ref.Peer):
 					bad = append(bad, i)
 				case leaving[ref.Peer] && up[ref.Peer]:
 					move = append(move, i)
+					present = append(present, machineOf[ref.Peer])
 				case !up[ref.Peer]:
-					waiting++
+					down = append(down, i)
 				default:
 					sem <- struct{}{}
 					has, err := r.Client.Has(ctx, ref.Peer, ref.Hash)
 					<-sem
 					if err == nil && !has {
 						bad = append(bad, i)
+					} else {
+						present = append(present, machineOf[ref.Peer])
 					}
 				}
+			}
+			// One more machine down and this chunk couldn't be rebuilt:
+			// rebuild what's on the nodes down now, without waiting for
+			// them to have been down a day.
+			urgent := len(down) > 0 && files.Margin(w.layout.DataShards, present) == 0
+			waiting := len(down)
+			if urgent {
+				bad = append(bad, down...)
+				waiting = 0
 			}
 			targets := online
 			if w.mail {
@@ -348,6 +365,9 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 			crowded := files.Crowded(w.layout, w.chunk, targets, list)
 			jmu.Lock()
 			rep.Waiting += waiting
+			if urgent {
+				rep.Urgent++
+			}
 			if len(bad) > 0 || len(move) > 0 || crowded {
 				jobs = append(jobs, job{key, w, bad, move, crowded})
 			}
@@ -439,6 +459,9 @@ func (r *Repairer) Pass(ctx context.Context) (Report, error) {
 			continue
 		}
 		rep.Rewrote++
+	}
+	if rep.Urgent > 0 {
+		r.log("warn", "repair: %d chunk(s) were one machine from being lost; rebuilding their shards on nodes down without waiting a day", rep.Urgent)
 	}
 	if rep.Rebuilt > 0 {
 		r.log("ok", "repair: rebuilt %d shard(s) on nodes that are up, in %d item(s)", rep.Rebuilt, rep.Rewrote)

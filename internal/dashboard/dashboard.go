@@ -157,6 +157,7 @@ type PeerState struct {
 type ShardState struct {
 	Peer    string `json:"peer"` // peer name, or address if unknown
 	Present bool   `json:"present"`
+	machine string // its node's machine (see peers.Peer.Machine)
 }
 
 type ChunkState struct {
@@ -165,15 +166,22 @@ type ChunkState struct {
 }
 
 type FileState struct {
-	Stub           string           `json:"stub"`
-	Name           string           `json:"name"`
-	Kind           string           `json:"kind"` // file or folder
-	FileCount      int              `json:"file_count,omitempty"`
-	Size           int              `json:"size"`
-	DataShards     int              `json:"data_shards"`
-	TotalShards    int              `json:"total_shards"`
-	Chunks         []ChunkState     `json:"chunks"`
-	Status         string           `json:"status"`          // healthy, degraded, lost
+	Stub        string       `json:"stub"`
+	Name        string       `json:"name"`
+	Kind        string       `json:"kind"` // file or folder
+	FileCount   int          `json:"file_count,omitempty"`
+	Size        int          `json:"size"`
+	DataShards  int          `json:"data_shards"`
+	TotalShards int          `json:"total_shards"`
+	Chunks      []ChunkState `json:"chunks"`
+	Status      string       `json:"status"` // healthy, degraded, lost
+	// Margin is how many more machines can go down before the item can't
+	// be rebuilt, for its weakest chunk (see files.Margin); -1 when it
+	// can't be now. Safety sorts it: full (every shard there), spares
+	// (some missing, a machine or more to spare), edge (one more machine
+	// down loses it) or lost.
+	Margin         int              `json:"margin"`
+	Safety         string           `json:"safety"`
 	ChallengesLeft int              `json:"challenges_left"` // -1 = no challenges file
 	Error          string           `json:"error,omitempty"`
 	Test           bool             `json:"test,omitempty"`
@@ -371,6 +379,7 @@ func (d *Dashboard) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/verify", d.handleVerify)
 	mux.HandleFunc("POST /api/restore", d.handleRestore)
+	mux.HandleFunc("POST /api/repair", d.handleRepairNow)
 	mux.HandleFunc("POST /api/restore-to", d.handleRestoreTo)
 	mux.HandleFunc("POST /api/recovery", d.handleRecovery)
 	mux.HandleFunc("GET /api/recovery/boxes", d.handleBoxes)
@@ -807,6 +816,10 @@ func (d *Dashboard) poll(ctx context.Context) {
 
 	up := map[string]bool{}
 	names := map[string]string{}
+	machines := map[string]string{}
+	for _, p := range list {
+		machines[p.Addr] = p.Machine()
+	}
 	d.mu.Lock()
 	wasUp := map[string]bool{}
 	for _, p := range d.state.Peers {
@@ -820,7 +833,7 @@ func (d *Dashboard) poll(ctx context.Context) {
 			d.shards.forget(p.Addr)
 		}
 	}
-	st.Files = d.scanFiles(ctx, d.cfg.StubDir, up, names)
+	st.Files = d.scanFiles(ctx, d.cfg.StubDir, up, names, machines)
 	d.mu.Lock()
 	noRoom := d.noRoom
 	d.mu.Unlock()
@@ -833,7 +846,7 @@ func (d *Dashboard) poll(ctx context.Context) {
 		d.dropLeft(st.Peers)
 	}
 	if d.cfg.TestStubDir != "" {
-		for _, f := range d.scanFiles(ctx, d.cfg.TestStubDir, up, names) {
+		for _, f := range d.scanFiles(ctx, d.cfg.TestStubDir, up, names, machines) {
 			f.Test = true
 			st.Files = append(st.Files, f)
 		}
@@ -1246,6 +1259,21 @@ func (d *Dashboard) handleLeaving(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleRepairNow starts a repair pass now, as the safety panel's Repair
+// now button asks: items one machine from being lost are rebuilt in it.
+func (d *Dashboard) handleRepairNow(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	kick := d.repair
+	d.mu.Unlock()
+	if kick == nil {
+		http.Error(w, "repair isn't running on this dashboard", http.StatusServiceUnavailable)
+		return
+	}
+	kick()
+	d.event("info", "repair: started a pass now, as asked")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // handleRemoveNode takes a node off the list for good (admin dashboards),
 // for when its disk or drive has gone and it won't be back. A drive pulled
 // without warning leaves its node down but still on the list, since a node
@@ -1520,7 +1548,7 @@ func (d *Dashboard) probePeers(ctx context.Context, list []peers.Peer) []PeerSta
 	return out
 }
 
-func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bool, names map[string]string) []FileState {
+func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bool, names, machines map[string]string) []FileState {
 	var stubs []string
 	filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -1548,6 +1576,7 @@ func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bo
 		m, err := files.ReadStub(stub)
 		if err != nil {
 			fsx.Status, fsx.Error = "lost", "unreadable stub: "+shortErr(err)
+			fsx.Margin, fsx.Safety = -1, "lost"
 			out[i] = fsx
 			continue
 		}
@@ -1577,6 +1606,10 @@ func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bo
 			for si, ref := range ch.Shards {
 				shard := &fsx.Chunks[ci].Shards[si] // backing arrays are fixed before any goroutine starts
 				shard.Peer = nameFor(names, ref.Peer)
+				shard.machine = machines[ref.Peer]
+				if shard.machine == "" {
+					shard.machine = ref.Peer
+				}
 				if !up[ref.Peer] {
 					continue
 				}
@@ -1605,13 +1638,15 @@ func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bo
 			continue
 		}
 		status := "healthy"
+		margin := -2 // no chunks yet
 		for ci := range out[i].Chunks {
-			n := 0
+			var present []string
 			for _, s := range out[i].Chunks[ci].Shards {
 				if s.Present {
-					n++
+					present = append(present, s.machine)
 				}
 			}
+			n := len(present)
 			out[i].Chunks[ci].Reachable = n
 			switch {
 			case n < out[i].DataShards:
@@ -1619,8 +1654,15 @@ func (d *Dashboard) scanFiles(ctx context.Context, root string, up map[string]bo
 			case n < out[i].TotalShards && status == "healthy":
 				status = "degraded"
 			}
+			if m := files.Margin(out[i].DataShards, present); margin == -2 || m < margin {
+				margin = m
+			}
 		}
-		out[i].Status = status
+		if margin == -2 {
+			margin = 0
+		}
+		out[i].Status, out[i].Margin = status, margin
+		out[i].Safety = safety(status, margin)
 	}
 	return out
 }
@@ -1638,6 +1680,9 @@ func (d *Dashboard) diff(prev, cur State) {
 		for _, f := range cur.Files {
 			if f.Status != "healthy" {
 				d.event(statusKind(f.Status), fmt.Sprintf("%s is %s", f.Name, f.Status))
+			}
+			if f.Safety == "edge" && f.SharedBy == nil {
+				d.event("warn", fmt.Sprintf("%s is one machine from being lost; repair rebuilds it at its next pass", f.Name))
 			}
 		}
 		return
@@ -1659,9 +1704,10 @@ func (d *Dashboard) diff(prev, cur State) {
 			d.event("info", fmt.Sprintf("%s now holds %d shards (%+d)", p.Name, p.Info.ShardCount, p.Info.ShardCount-old.Info.ShardCount))
 		}
 	}
-	wasFile := map[string]string{}
+	wasFile, wasSafety := map[string]string{}, map[string]string{}
 	for _, f := range prev.Files {
 		wasFile[f.Stub] = f.Status
+		wasSafety[f.Stub] = f.Safety
 	}
 	for _, f := range cur.Files {
 		old, ok := wasFile[f.Stub]
@@ -1672,6 +1718,14 @@ func (d *Dashboard) diff(prev, cur State) {
 			}
 		} else if old != f.Status {
 			d.event(statusKind(f.Status), fmt.Sprintf("%s: %s → %s", f.Name, old, f.Status))
+		}
+		if was := wasSafety[f.Stub]; f.SharedBy == nil && was != f.Safety {
+			switch {
+			case f.Safety == "edge":
+				d.event("warn", fmt.Sprintf("%s is one machine from being lost; repair rebuilds it at its next pass", f.Name))
+			case was == "edge" && f.Safety != "lost":
+				d.event("ok", fmt.Sprintf("%s is no longer one machine from being lost", f.Name))
+			}
 		}
 	}
 }
@@ -1705,6 +1759,20 @@ func nameFor(names map[string]string, addr string) string {
 		return n
 	}
 	return addr
+}
+
+// safety sorts an item by how close it is to being lost (see
+// FileState.Safety).
+func safety(status string, margin int) string {
+	switch {
+	case status == "lost" || margin < 0:
+		return "lost"
+	case margin == 0 && status != "healthy":
+		return "edge"
+	case status == "healthy":
+		return "full"
+	}
+	return "spares"
 }
 
 func statusKind(status string) string {

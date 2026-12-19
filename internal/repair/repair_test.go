@@ -343,3 +343,38 @@ func TestLeavingWithNoRoom(t *testing.T) {
 		t.Fatalf("NoRoom(): %v", r.NoRoom())
 	}
 }
+
+// A chunk that one more machine down would lose is rebuilt at once, without
+// waiting for its nodes to have been down for the grace period.
+func TestRepairOnTheEdgeAtOnce(t *testing.T) {
+	g := newGroup(t, 10)
+	data := make([]byte, 100<<10)
+	rand.Read(data)
+	stub, m := g.put("e.bin", data)
+
+	// Two down of ten: every chunk can still lose two more machines.
+	g.srvs[0].Close()
+	g.srvs[1].Close()
+	rep, err := g.repairer(time.Hour).Pass(context.Background())
+	if err != nil || rep.Rebuilt != 0 || rep.Urgent != 0 {
+		t.Fatalf("two down: %+v %v", rep, err)
+	}
+
+	// Four down: six of ten left, and 6 rebuild a chunk.
+	g.srvs[2].Close()
+	g.srvs[3].Close()
+	missing := 0
+	for i := range 4 {
+		missing += holds(m, g.list[i].Addr)
+	}
+	rep, err = g.repairer(time.Hour).Pass(context.Background())
+	if err != nil || rep.Urgent != len(m.Chunks) || rep.Rebuilt != missing || rep.Rewrote != 1 {
+		t.Fatalf("four down: %+v %v (want %d urgent, %d rebuilt)", rep, err, len(m.Chunks), missing)
+	}
+	fixed, _ := files.ReadStub(stub)
+	// Whole again: one more machine can go.
+	g.srvs[4].Close()
+	if !bytes.Equal(g.get(fixed), data) {
+		t.Fatal("rebuilt data differs")
+	}
+}

@@ -27,6 +27,17 @@ body { margin: 0; background: var(--bg); color: var(--ink);
 main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 18px; }
 h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+.safety { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 0 0 14px; }
+.safety:empty { display: none; }
+.safety .sbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); margin: 8px 0; }
+.safety .sbar i { display: block; height: 100%; min-width: 3px; }
+.safety .full { background: var(--ok); } .safety .spares { background: var(--warn); opacity: .55; }
+.safety .edge { background: var(--warn); } .safety .lost { background: var(--bad); }
+.safety .counts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.safety .counts i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.safety ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.safety li { padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.safety details summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-top: 8px; }
 h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 26px 0 10px; font-weight: 600; }
 .sub { color: var(--muted); font-size: 13px; }
 .mono { font-family: var(--mono); font-size: 12px; }
@@ -360,8 +371,9 @@ dialog select, dialog input[type=text] { display: block; width: 100%; margin-top
     </details>
     <div id="restoreRecent"></div>
   </div>
+  <div id="safety" class="safety"></div>
   <div class="legend">
-    <span>each block is one chunk, each square one shard (4 needed of 6)</span>
+    <span>each block is one chunk, each square one shard (any 6 of 10 rebuild it; older files use fewer)</span>
     <span><i style="background:var(--ok)"></i>all shards</span>
     <span><i style="background:var(--warn)"></i>some missing, still readable</span>
     <span><i style="background:var(--bad)"></i>not enough to rebuild</span>
@@ -736,6 +748,55 @@ function renderFiles(s, list, el, test, received) {
   }).join("");
 }
 
+// renderSafety sorts your files by how close each is to being lost: how many
+// more machines could go down before it can't be rebuilt.
+const SAFETY = [
+  ["full", "Full", "every part there"],
+  ["spares", "Spares used", "some parts missing, a machine or more to spare"],
+  ["edge", "On the edge", "one more machine down and it's gone"],
+  ["lost", "Lost", "too few parts to rebuild it now"],
+];
+let repairAsked = 0;
+function renderSafety(s, list) {
+  if (!list.length) { $("safety").innerHTML = ""; return; }
+  const by = {}, bytes = {};
+  for (const [k] of SAFETY) { by[k] = []; bytes[k] = 0; }
+  for (const f of list) { const k = by[f.safety] ? f.safety : "lost"; by[k].push(f); bytes[k] += f.size || 0; }
+  const peer = {};
+  for (const p of s.peers) peer[p.name] = p;
+  // why names the nodes holding the parts that can't be reached, and how
+  // long they have been down.
+  const why = f => {
+    const n = {};
+    for (const c of f.chunks || []) for (const sh of c.shards) if (!sh.present) n[sh.peer] = (n[sh.peer] || 0) + 1;
+    return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([name, k]) => {
+      const p = peer[name];
+      const st = !p ? "no longer in the group" : p.up ? "up, but without them" : `down, last seen ${ago(p.last_seen)}`;
+      return `${k} part${k === 1 ? "" : "s"} on ${esc(name)} (${st})`;
+    }).join("; ") || esc(f.error || "");
+  };
+  const row = f => `<li><b>${esc(f.name)}</b> <span class="sub">${size(f.size)} · ${f.margin < 0 ? "can't be rebuilt now" : `can lose ${f.margin} more machine${f.margin === 1 ? "" : "s"}`}</span><div class="sub">${why(f)}</div></li>`;
+  const bar = SAFETY.filter(([k]) => by[k].length).map(([k]) => `<i class="${k}" style="flex:${by[k].length}" title="${by[k].length} ${k}"></i>`).join("");
+  const counts = SAFETY.map(([k, label, tip]) => `<span title="${tip}"><i class="${k}"></i>${label} <b>${by[k].length}</b> <span class="sub">${size(bytes[k])}</span></span>`).join("");
+  const worst = by.lost.concat(by.edge);
+  const spares = by.spares.sort((a, b) => a.margin - b.margin);
+  $("safety").innerHTML = `<div class="row" style="gap:8px;align-items:center"><b>How safe your files are</b>
+      <span class="sub">how many more machines could go down before a file can't be rebuilt</span>
+      ${worst.length || spares.length ? `<button id="repairNow" style="margin-left:auto" ${Date.now() - repairAsked < 30000 ? "disabled" : ""} title="Start a repair pass now: files on the edge are rebuilt in it">${Date.now() - repairAsked < 30000 ? "Repair started" : "Repair now"}</button>` : ""}</div>
+    <div class="sbar">${bar}</div><div class="counts">${counts}</div>
+    ${worst.length ? `<ul>${worst.map(row).join("")}</ul><div class="sub" style="margin-top:6px">Files on the edge are rebuilt at the next repair pass, within half an hour, or now with Repair now.</div>` : ""}
+    ${spares.length ? `<details ${worst.length ? "" : "open"}><summary>Spares used (${spares.length}): rebuilt once a node has been down a day</summary><ul>${spares.slice(0, 50).map(row).join("")}</ul>${spares.length > 50 ? `<div class="sub">and ${spares.length - 50} more</div>` : ""}</details>` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("#repairNow");
+  if (!b) return;
+  b.disabled = true;
+  const r = await post("api/repair");
+  if (!r.ok) { b.disabled = false; alert(await r.text()); return; }
+  repairAsked = Date.now();
+  b.textContent = "Repair started";
+});
+
 const OPS = {storing: "Storing", verifying: "Checking read-back of", restoring: "Restoring"};
 function renderJob(a) {
   $("job").hidden = !a;
@@ -1072,6 +1133,7 @@ async function refresh() {
     renderRecovery(s.recovery);
     renderWorkCopy(s.workcopy);
     renderFolderRestore(s);
+    renderSafety(s, s.files.filter(f => !f.test && !f.shared_by));
     renderFiles(s, s.files.filter(f => !f.test && !f.shared_by), "files", false);
     const rec = s.files.filter(f => !f.test && f.shared_by);
     $("receivedWrap").hidden = !rec.length;
