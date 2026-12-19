@@ -262,6 +262,7 @@ type Dashboard struct {
 	boxList         []BoxChoice       // members running a hub, found at boxesAt
 	boxesAt         time.Time
 	box             *mail.Box
+	spam            spamCache         // contact form spam (contactspam.go)
 	fwdErr          map[string]string // the last problem forwarding each site's messages
 	state           State
 	history         map[string][]float64

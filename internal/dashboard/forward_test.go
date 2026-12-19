@@ -121,3 +121,100 @@ func TestForwardSiteMessages(t *testing.T) {
 		t.Fatal("forwarded after it was stopped")
 	}
 }
+
+// Contact messages that look like spam go to Junk and aren't forwarded;
+// their senders' next ones follow; one moved out of Junk is forwarded.
+func TestContactSpamNotForwarded(t *testing.T) {
+	dir := t.TempDir()
+	id, err := share.LoadOrCreate(filepath.Join(dir, "sharing.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var sent []string
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/info":
+			w.Write([]byte(`{"mail_out":true}`))
+		case mail.SendPath:
+			var req struct {
+				Message []byte `json:"message"`
+			}
+			json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req)
+			mu.Lock()
+			sent = append(sent, string(req.Message))
+			mu.Unlock()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer relay.Close()
+	peersPath := filepath.Join(dir, "peers.json")
+	peers.Write(peersPath, []peers.Peer{{Name: "web", Addr: strings.TrimPrefix(relay.URL, "http://")}})
+	d := New(Config{PeersPath: peersPath, StubDir: dir, Client: client.New(), Identity: id,
+		MailDir: filepath.Join(dir, "mail"), SitesDir: filepath.Join(dir, "sites")})
+	box := &mail.Box{Dir: d.cfg.MailDir, ID: id}
+	if err := box.SetAddress("peter@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	const site = "shop.example.org"
+	n := 0
+	arrive := func(replyTo, subject, body string) string {
+		n++
+		at := time.Now().Add(time.Duration(n) * time.Second)
+		raw := "From: Contact form on " + site + " <contact-form@" + site + ">\r\nTo: contact-form@" + site + "\r\nReply-To: " + replyTo +
+			"\r\nSubject: [" + site + "] " + subject + "\r\nDate: " + at.Format(time.RFC1123Z) +
+			"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + strings.ReplaceAll(body, "\n", "\r\n") + "\r\n\r\n-- \r\nSent with the contact form.\r\n"
+		sealed, err := mail.Seal(id.Code(), []byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mid := "m" + string(rune('a'+n))
+		os.MkdirAll(d.cfg.MailDir, 0o700)
+		os.WriteFile(filepath.Join(d.cfg.MailDir, mid+".sealed"), sealed, 0o600)
+		meta, _ := json.Marshal(mail.Meta{Received: at.UnixMilli()})
+		os.WriteFile(filepath.Join(d.cfg.MailDir, mid+".json"), meta, 0o600)
+		return mid
+	}
+	if err := d.saveForward(site, &siteForward{To: "tim@example.net", Confirmed: true, Since: time.Now().UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	folder := func(id string) string {
+		m, err := box.Read(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Folder
+	}
+	sentCount := func() int { mu.Lock(); defer mu.Unlock(); return len(sent) }
+
+	spam := arrive("robot@mail.example.ru", "Купить ёлку",
+		"firstName: MichaelSob\nlastName: MichaelSobXF\nnumber: 86752332735\nemail: robot@mail.example.ru\nmessage: Решил купить живую ёлку Нордман и столкнулся с тем, что цены везде разные.")
+	real := arrive("buyer@school.example", "Quote for a scoreboard",
+		"name: Lerato Mokoena\nphone: 0600000000\nemail: buyer@school.example\nmessage: Please send me a quotation for a scoreboard for our school.")
+	d.forwardAll(ctx)
+	d.forwardAll(ctx)
+	if sentCount() != 1 || !strings.Contains(sent[0], "scoreboard") {
+		t.Fatalf("forwarded %d, want only the scoreboard question:\n%s", sentCount(), strings.Join(sent, "\n----\n"))
+	}
+	if folder(spam) != mail.Junk || folder(real) == mail.Junk {
+		t.Fatalf("spam in %s, the question in %s", folder(spam), folder(real))
+	}
+
+	// The same sender, writing something that looks fine: Junk too.
+	again := arrive("robot@mail.example.ru", "Hello", "name: Michael\nmessage: Hello, I wanted to know your price.")
+	d.forwardAll(ctx)
+	if folder(again) != mail.Junk || sentCount() != 1 {
+		t.Fatalf("the spammer's second message: in %s, %d forwarded", folder(again), sentCount())
+	}
+
+	// Moved out of Junk by hand: it stays out, and goes on.
+	if err := box.Move(again, mail.Inbox); err != nil {
+		t.Fatal(err)
+	}
+	d.forwardAll(ctx)
+	if folder(again) == mail.Junk || sentCount() != 2 {
+		t.Fatalf("rescued message: in %s, %d forwarded", folder(again), sentCount())
+	}
+}

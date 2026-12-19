@@ -178,6 +178,14 @@ func (d *Dashboard) forwardAll(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	// Spam first, so that none of it is forwarded.
+	if box, err := d.mailBox(); err == nil {
+		if _, err := d.fileContactSpam(box); err != nil {
+			d.logOnce("contact spam", fmt.Sprintf("websites: looking for spam in contact form messages: %v (will try again)", err))
+		} else {
+			d.logOnce("contact spam", "")
+		}
+	}
 	for _, site := range pub.Sites() {
 		if f := d.loadForward(site); f != nil && f.Confirmed {
 			if err := d.forwardSite(ctx, site, f); err != nil {
@@ -224,7 +232,8 @@ func (d *Dashboard) forwardSite(ctx context.Context, site string, f *siteForward
 	n := 0
 	for _, s := range msgs {
 		if done[s.ID] || s.Sent || s.Error != "" || s.Received < f.Since || n >= fwdMax ||
-			!strings.Contains(strings.ToLower(s.From), "contact-form@"+site) {
+			!strings.Contains(strings.ToLower(s.From), "contact-form@"+site) ||
+			s.Folder == mail.Junk || strings.HasPrefix(s.Subject, "[Possible spam]") {
 			continue
 		}
 		m, err := box.Read(s.ID)
