@@ -42,6 +42,9 @@ type Config struct {
 	// this machine's Yggdrasil address and a port, such as [200:…]:1993.
 	IMAP  string `json:"imap"`
 	SMTPS string `json:"smtps"`
+	// SMTP takes mail to send with STARTTLS (as on port 587), for mail
+	// programs set up that way, such as Outlook.
+	SMTP string `json:"smtp,omitempty"`
 	// Relays are the relay's Yggdrasil addresses, which pass on mail
 	// programs' connections with a PROXY line saying who is connecting.
 	Relays []string `json:"relays"`
@@ -169,7 +172,7 @@ func (s *Standby) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
 	n := 0
 	for _, l := range []struct {
 		addr, what string
@@ -177,6 +180,7 @@ func (s *Standby) Run(ctx context.Context) error {
 	}{
 		{s.Cfg.IMAP, "IMAP (TLS)", acc.ServeIMAP},
 		{s.Cfg.SMTPS, "SMTP (TLS)", func(ctx context.Context, a string) error { return acc.ServeSMTP(ctx, a, true) }},
+		{s.Cfg.SMTP, "SMTP (STARTTLS)", func(ctx context.Context, a string) error { return acc.ServeSMTP(ctx, a, false) }},
 	} {
 		if l.addr == "" {
 			continue
