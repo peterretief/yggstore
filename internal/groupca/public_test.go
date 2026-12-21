@@ -55,3 +55,26 @@ func TestServicePublicNames(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicAlso(t *testing.T) {
+	p := &Public{Dir: t.TempDir()}
+	if err := p.Also("mail.ngo.example", "localbox-006"); err == nil {
+		t.Fatal("a standby for a name given to nobody")
+	}
+	p.Give("mail.ngo.example", "localbox-004")
+	if err := p.Also("mail.ngo.example", "localbox-006"); err != nil {
+		t.Fatal(err)
+	}
+	p.Also("mail.ngo.example", "LOCALBOX-006") // twice is once
+	for _, box := range []string{"localbox-004", "localbox-006"} {
+		if got := p.For(box); len(got) != 1 || got[0] != "mail.ngo.example" {
+			t.Fatalf("for %s: %v", box, got)
+		}
+	}
+	if m, _ := p.Names(); m["mail.ngo.example"] != "localbox-004,localbox-006" {
+		t.Fatalf("names: %v", m)
+	}
+	if got := p.For("localbox-00"); len(got) != 0 {
+		t.Fatalf("a box named like another: %v", got)
+	}
+}

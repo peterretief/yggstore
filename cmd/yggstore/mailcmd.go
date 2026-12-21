@@ -37,6 +37,9 @@ const mailUsage = `yggstore mail: the group's email (see docs/mail.md)
   yggstore mail send -to ADDRESSES -subject TEXT [-cc ...] [-bcc ...] < BODY
                                   send a plain-text message from your address
   yggstore mail bridge            settings for Thunderbird or another mail program
+  yggstore mail standby [-config ~/.yggstore/mail-standby.json]
+                                  keep copies of mailboxes here and serve them through the
+                                  relay while their machines are down (docs/mail-standby.md)
   yggstore mail archive [-days 90]   pack mail older than that into compressed files
                                   (~/.yggstore/mail-archive/FOLDER/YYYY-MM.tar.zst) and
                                   take it out of the mailbox, on this machine only
@@ -71,6 +74,7 @@ func cmdMail(ctx context.Context, args []string) error {
 	fromFlag := fs.String("from", "", "send as this address, if it's this node's: your internal one (NAME@GROUP.internal, which stays in the group), or an app's (send)")
 	days := fs.Int("days", 90, "archive mail older than this many days (archive)")
 	archiveDir := fs.String("archive", filepath.Join(yggstoreHome(), "mail-archive"), "where archived mail goes (archive)")
+	standbyConfig := fs.String("config", filepath.Join(yggstoreHome(), "mail-standby.json"), "the standby's file (standby)")
 	fs.Parse(args[1:])
 	box := func() (*mail.Box, error) {
 		id, err := share.Load(*keyPath)
@@ -81,6 +85,8 @@ func cmdMail(ctx context.Context, args []string) error {
 	}
 
 	switch sub {
+	case "standby":
+		return runMailStandby(ctx, *standbyConfig, *peersPath)
 	case "archive":
 		if *days < 1 {
 			return errors.New("-days must be at least 1")

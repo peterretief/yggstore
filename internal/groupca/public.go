@@ -51,7 +51,8 @@ type DNS interface {
 
 func (p *Public) path(name string) string { return filepath.Join(p.Dir, name) }
 
-// Names are the public names given to boxes: name → box.
+// Names are the public names given to boxes: name → box, or boxes
+// separated by commas when a standby has it too (Also).
 func (p *Public) Names() (map[string]string, error) {
 	b, err := os.ReadFile(p.path("public.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -86,12 +87,43 @@ func (p *Public) Give(name, box string) error {
 	return atomicfile.Replace(p.path("public.json"), append(b, '\n'), 0o600)
 }
 
+// Also gives name to box as well as to the boxes that have it: a standby
+// that takes over its mail (docs/mail-standby.md), with its own
+// certificate. The name must have been given first.
+func (p *Public) Also(name, box string) error {
+	name = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	box = strings.ToLower(strings.TrimSpace(box))
+	m, err := p.Names()
+	if err != nil {
+		return err
+	}
+	have, ok := m[name]
+	if !ok {
+		return fmt.Errorf("%s isn't given to any box yet (yggstore ca public give %s BOX)", name, name)
+	}
+	if slices.ContainsFunc(boxesOf(have), func(b string) bool { return strings.EqualFold(b, box) }) {
+		return nil
+	}
+	return p.Give(name, have+","+box)
+}
+
+// boxesOf splits a name's boxes.
+func boxesOf(v string) []string {
+	var out []string
+	for _, b := range strings.Split(v, ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // For are the public names given to box.
 func (p *Public) For(box string) []string {
 	m, _ := p.Names()
 	var out []string
 	for _, n := range slices.Sorted(maps.Keys(m)) {
-		if strings.EqualFold(m[n], box) {
+		if slices.ContainsFunc(boxesOf(m[n]), func(b string) bool { return strings.EqualFold(b, box) }) {
 			out = append(out, n)
 		}
 	}

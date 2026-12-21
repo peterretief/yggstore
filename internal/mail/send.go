@@ -18,6 +18,7 @@ import (
 	"net/smtp"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -259,8 +260,10 @@ type Relay struct {
 	User     string `json:"user"`
 	Password string `json:"password"`
 	// Senders says which node may send as which address: "you@example.org"
-	// or "*@example.org" (any address there) to a node ID. A node may also
-	// send as the names the group's list gives it (see peers.MailOwner).
+	// or "*@example.org" (any address there) to a node ID, or several
+	// separated by commas (a mailbox's machine and its standby, see
+	// docs/mail-standby.md). A node may also send as the names the group's
+	// list gives it (see peers.MailOwner).
 	Senders map[string]string `json:"senders"`
 
 	Peers func() []peers.Peer  `json:"-"`
@@ -315,12 +318,16 @@ func LoadRelay(path string) (*Relay, error) {
 		return nil, fmt.Errorf("%s: fill in the relay's user and password", path)
 	}
 	senders := map[string]string{}
-	for addr, node := range r.Senders {
-		ip := net.ParseIP(node)
-		if ip == nil {
-			return nil, fmt.Errorf("%s: %s: %q is not a node ID", path, addr, node)
+	for addr, nodes := range r.Senders {
+		var ips []string
+		for _, node := range strings.Split(nodes, ",") {
+			ip := net.ParseIP(strings.TrimSpace(node))
+			if ip == nil {
+				return nil, fmt.Errorf("%s: %s: %q is not a node ID", path, addr, node)
+			}
+			ips = append(ips, ip.String())
 		}
-		senders[strings.ToLower(addr)] = ip.String()
+		senders[strings.ToLower(addr)] = strings.Join(ips, ",")
 	}
 	r.Senders = senders
 	return r, nil
@@ -333,7 +340,7 @@ func (r *Relay) may(node, addr string) bool {
 	if !ok {
 		return false
 	}
-	if r.Senders[addr] == node || r.Senders["*@"+domain] == node {
+	if nodeIn(r.Senders[addr], node) || nodeIn(r.Senders["*@"+domain], node) {
 		return true
 	}
 	if r.Peers != nil {
@@ -511,4 +518,9 @@ func (r *Relay) deliver(ctx context.Context, from string, to []string, msg []byt
 		return err
 	}
 	return c.Quit()
+}
+
+// nodeIn is whether node is one of a senders entry's nodes.
+func nodeIn(nodes, node string) bool {
+	return node != "" && slices.Contains(strings.Split(nodes, ","), node)
 }

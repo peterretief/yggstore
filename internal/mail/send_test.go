@@ -232,3 +232,33 @@ func TestComposeExtraHeaders(t *testing.T) {
 		}
 	}
 }
+
+// A mailbox's machine and its standby may both send as its address.
+func TestRelaySendersStandby(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mail-out.json")
+	os.WriteFile(path, []byte(`{"smtp":"smtp.example.com:587","user":"u","password":"p",
+		"senders":{"Me@example.org":"200::1, 200::6","*@example.net":"200::1"}}`), 0o600)
+	r, err := LoadRelay(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		node, addr string
+		ok         bool
+	}{
+		{"200::1", "me@example.org", true},
+		{"200::6", "me@example.org", true},
+		{"200::7", "me@example.org", false},
+		{"200::1", "anyone@example.net", true},
+		{"200::6", "anyone@example.net", false},
+		{"", "me@example.org", false},
+	} {
+		if got := r.may(c.node, c.addr); got != c.ok {
+			t.Errorf("%s as %s: %v", c.node, c.addr, got)
+		}
+	}
+	os.WriteFile(path, []byte(`{"smtp":"smtp.example.com:587","user":"u","password":"p","senders":{"me@example.org":"200::1,box"}}`), 0o600)
+	if _, err := LoadRelay(path); err == nil {
+		t.Fatal("took a senders entry that isn't node IDs")
+	}
+}

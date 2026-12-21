@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,7 +111,7 @@ func caPublic(dir string, args []string) error {
 			fmt.Println("No public names given (yggstore ca public give mail.example.org BOX).")
 		}
 		for n, box := range m {
-			fmt.Printf("  %s  →  %s\n", n, box)
+			fmt.Printf("  %s  →  %s\n", n, strings.ReplaceAll(box, ",", " and "))
 		}
 		return nil
 	}
@@ -152,10 +153,23 @@ func caPublic(dir string, args []string) error {
 			}
 		}
 		return nil
+	case args[0] == "also" && len(args) == 3:
+		list, err := peers.Load(defaultPeers())
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(list, func(p peers.Peer) bool { return strings.EqualFold(p.Name, args[2]) && !p.Gateway }) {
+			return fmt.Errorf("%s isn't a box in the group's list", args[2])
+		}
+		if err := pub.Also(args[1], args[2]); err != nil {
+			return err
+		}
+		fmt.Printf("%s now has %s too (as a standby); it asks for its certificate within the hour.\n", args[2], args[1])
+		return nil
 	case args[0] == "take" && len(args) == 2:
 		return pub.Give(args[1], "")
 	}
-	return errors.New("yggstore ca public [give NAME BOX [-a IP] | take NAME]")
+	return errors.New("yggstore ca public [give NAME BOX [-a IP] | also NAME STANDBY-BOX | take NAME]")
 }
 
 // cloudflareFrom is the Cloudflare API with the token in path.
