@@ -54,7 +54,12 @@ Saldana.
 
 ## Built so far
 
-Steps 1, 2, 3 and 6 are in the code (not yet on any machine):
+Steps 1, 2, 3, 4 and 6 are built, and running for the first case since
+2026-12-21: localbox-004's hub runs with `-mail-log`; localbox-006 runs the
+standby (its own service, at low priority, IMAP on 1993 and SMTP on 1465
+and 1587 of its Yggdrasil address, which its firewall opens to the relay
+only); the relay has it as the backup server for both names on 993, 465
+and 587. The drill is still to come.
 
 - `yggstore hub -mail-log` keeps the box's people's mailboxes in step with
   their logs.
