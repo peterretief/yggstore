@@ -206,6 +206,58 @@ The box only sends from your own addresses, and counts what you send
 against the same daily limit as webmail. `yggstore hub -mail-imap`,
 `-mail-smtps` and `-mail-smtp` change the ports (`""` turns one off).
 
+### Your own mailbox from your phone
+
+The dashboard's own mailbox (the one the mail bridge serves on this
+machine) can be reached from a phone or laptop anywhere, through the relay,
+the same way as a box's mailboxes. The mailbox and its key stay on this
+machine, so it works while this machine is on.
+
+1. Give this machine a public name and point it at the relay, as for a
+   box: `yggstore ca public give mail.example.org THIS-MACHINE -a RELAY-IP`.
+   The dashboard asks for its Let's Encrypt certificate within the hour.
+2. Start the dashboard with the phone's ports on this machine's Yggdrasil
+   address, and the relay's Yggdrasil address:
+
+   ```
+   yggstore dashboard … -mail-away-imap [200:…]:1993 \
+       -mail-away-smtps [200:…]:1465 -mail-relay RELAY-YGGDRASIL-ADDRESS
+   ```
+
+3. On the relay, send the name to this machine and everything else to the
+   box as before. HAProxy reads the name the phone asks for in its TLS
+   greeting, on 993 and 465 (STARTTLS on 587 can't be told apart this way):
+
+   ```
+   frontend mail-imap
+       bind 0.0.0.0:993
+       tcp-request inspect-delay 5s
+       tcp-request content accept if { req_ssl_hello_type 1 }
+       use_backend desktop-imap if { req_ssl_sni -i mail.example.org }
+       default_backend mail-imap
+
+   backend desktop-imap
+       mode tcp
+       timeout server 35m
+       server desktop [200:…]:1993 send-proxy check inter 30s
+   ```
+
+   and the same for 465 to port 1465.
+4. If this machine has a firewall, let the relay in on those two ports
+   (ufw: `sudo ufw allow in on tun0 from RELAY-YGGDRASIL-ADDRESS to any
+   port 1993,1465 proto tcp`).
+
+Only the relay and this machine itself may connect. The password is its
+own, apart from the mail bridge's: `~/.yggstore/mail-away.password`, made
+the first time (12 letters and digits, such as `kp7-mx2-qa9-tfe`). It is
+read at each sign-in, so a new one (at least 12 characters) works at once.
+Any user name will do, as there is one mailbox; ten wrong passwords in a
+quarter of an hour shut that address out for the rest of it.
+
+On the phone: IMAP, `mail.example.org`, port **993**, SSL/TLS; sending on
+the same name, port **465**, SSL/TLS; your address and that password. Add
+your other addresses as identities to send from them.
+
 ## Old mail: archive it
 
 A big mailbox keeps a machine busy. Mail older than 90 days can be packed

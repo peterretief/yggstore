@@ -15,9 +15,12 @@ import (
 	"github.com/peterretief/yggstore/internal/peers"
 )
 
+// awayOpts are the dashboard's -mail-away flags (see mailaway.go).
+type awayOpts struct{ imap, smtps, relay, pwPath string }
+
 // startMailBridge serves the dashboard's mailbox to mail programs on this
 // machine (see package mailbridge).
-func startMailBridge(ctx context.Context, d *dashboard.Dashboard, peersPath, pwPath, imapAddr, smtpAddr string) {
+func startMailBridge(ctx context.Context, d *dashboard.Dashboard, peersPath, pwPath, imapAddr, smtpAddr string, away awayOpts) {
 	box, err := d.MailBox()
 	if err != nil {
 		log.Printf("mail bridge: not started: %v", err)
@@ -34,19 +37,28 @@ func startMailBridge(ctx context.Context, d *dashboard.Dashboard, peersPath, pwP
 		l, _ := peers.Load(peersPath)
 		return l
 	}
-	br := &mailbridge.Bridge{Box: box, Password: pw, Log: log.Printf,
-		Keep: func(ctx context.Context, raw []byte, folder string, flags []string, date time.Time) error {
-			id, err := box.Keep(ctx, c, list(), raw, folder, flags, date)
-			if err != nil && id != "" {
-				log.Printf("mail bridge: %s: %v (will be kept here only)", id, err)
-				return nil
-			}
-			return err
-		},
-		Delete: func(ctx context.Context, id string) error { return box.Delete(ctx, c, id) },
-		Send: func(ctx context.Context, raw []byte, rcpts []string) error {
-			return mail.Send(ctx, c, list(), raw, rcpts)
-		},
+	newBridge := func() *mailbridge.Bridge {
+		return &mailbridge.Bridge{Box: box, Log: log.Printf,
+			Keep: func(ctx context.Context, raw []byte, folder string, flags []string, date time.Time) error {
+				id, err := box.Keep(ctx, c, list(), raw, folder, flags, date)
+				if err != nil && id != "" {
+					log.Printf("mail bridge: %s: %v (will be kept here only)", id, err)
+					return nil
+				}
+				return err
+			},
+			Delete: func(ctx context.Context, id string) error { return box.Delete(ctx, c, id) },
+			Send: func(ctx context.Context, raw []byte, rcpts []string) error {
+				return mail.Send(ctx, c, list(), raw, rcpts)
+			},
+		}
+	}
+	br := newBridge()
+	br.Password = pw
+	if away.imap != "" || away.smtps != "" {
+		if err := startMailAway(ctx, newBridge, peersPath, away.pwPath, away.imap, away.smtps, away.relay); err != nil {
+			log.Printf("mail away: not started: %v", err)
+		}
 	}
 	for _, s := range []struct {
 		addr  string

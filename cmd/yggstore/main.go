@@ -784,6 +784,10 @@ func cmdDashboard(ctx context.Context, args []string) error {
 	smtpAddr := fs.String("smtp", mailbridge.DefaultSMTP, `mail bridge: SMTP for your mail program ("" for none)`)
 	approveNames := fs.Bool("approve-names", true, "admin dashboards: give a free name someone asks for at once, and report it in your mailbox, instead of waiting under Names")
 	bridgePw := fs.String("mail-bridge-password", filepath.Join(yggstoreHome(), "mail-bridge.password"), "the mail bridge's password file (made if missing)")
+	awayIMAP := fs.String("mail-away-imap", "", `your mailbox for your phone, through the relay: IMAP over TLS on this machine's Yggdrasil address, such as [200:…]:1993 ("" for none; docs/mail.md)`)
+	awaySMTPS := fs.String("mail-away-smtps", "", `and SMTP over TLS for sending from it ("" for none)`)
+	awayRelay := fs.String("mail-relay", "", "the relay's Yggdrasil addresses (comma-separated), which pass on your phone's connections with a PROXY line")
+	awayPw := fs.String("mail-away-password", filepath.Join(yggstoreHome(), "mail-away.password"), "the password your phone signs in with (made if missing)")
 	fs.Parse(args)
 
 	id, err := share.LoadOrCreate(*keyPath)
@@ -887,7 +891,7 @@ func cmdDashboard(ctx context.Context, args []string) error {
 		}()
 	}
 	if *imapAddr != "" || *smtpAddr != "" {
-		startMailBridge(ctx, d, *peersPath, *bridgePw, *imapAddr, *smtpAddr)
+		startMailBridge(ctx, d, *peersPath, *bridgePw, *imapAddr, *smtpAddr, awayOpts{*awayIMAP, *awaySMTPS, *awayRelay, *awayPw})
 		var on []string
 		if *imapAddr != "" {
 			on = append(on, "IMAP "+*imapAddr)
