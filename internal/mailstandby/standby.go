@@ -49,6 +49,18 @@ type Config struct {
 	// password checks of boxes' people, kept current by their boxes.
 	Light     string    `json:"light,omitempty"`
 	Mailboxes []Mailbox `json:"mailboxes"`
+	// Every is how often each mailbox looks for changes in its log, such
+	// as "2m" (the default): a standby needn't be quick, and the group's
+	// machines are spared.
+	Every string `json:"every,omitempty"`
+}
+
+// every is Every as a duration.
+func (c *Config) every() time.Duration {
+	if d, err := time.ParseDuration(c.Every); err == nil && d >= 10*time.Second {
+		return d
+	}
+	return 2 * time.Minute
 }
 
 // Mailbox is one mailbox the standby keeps.
@@ -78,6 +90,11 @@ func Load(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if c.Every != "" {
+		if _, err := time.ParseDuration(c.Every); err != nil {
+			return nil, fmt.Errorf("%s: every: %w", path, err)
+		}
 	}
 	if len(c.Relays) == 0 {
 		return nil, fmt.Errorf("%s: no relays", path)
@@ -146,7 +163,7 @@ func (s *Standby) Run(ctx context.Context) error {
 	for _, h := range s.boxes {
 		sy := &mail.Sync{Box: h.box, HTTP: hc, Client: s.Client, WebNodes: s.WebNodes,
 			Logf: func(f string, a ...any) { s.logf(h.cfg.Name+": "+f, a...) }}
-		go sy.Run(ctx, 30*time.Second)
+		go sy.Run(ctx, s.Cfg.every())
 	}
 	acc, err := s.accounts()
 	if err != nil {

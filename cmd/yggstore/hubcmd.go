@@ -96,6 +96,7 @@ func cmdHub(ctx context.Context, args []string) error {
 	mailSMTPS := fs.String("mail-smtps", ":465", `and SMTP over TLS from the start ("" for none)`)
 	mailDebug := fs.Bool("mail-debug", false, "log what mail programs say over IMAP, passwords blanked (to find why one won't work)")
 	mailLogSync := fs.Bool("mail-log", false, "keep people's mailboxes in step with their logs on the web nodes, so a standby elsewhere can take over their mail (docs/mail-standby.md)")
+	mailLogEvery := fs.Duration("mail-log-every", 2*time.Minute, "how often -mail-log looks for changes")
 	mailRelay := fs.String("mail-relay", "", `the relay's Yggdrasil addresses (comma-separated), which pass on mail programs' connections from anywhere with a PROXY line (docs/mail.md)`)
 	webmailAddr := fs.String("webmail", ":80", `also answer here, for webmail on the box's own network (http://BOX.local/webmail); "" for only -listen`)
 	peersPath := fs.String("peers", defaultPeers(), "peer list"+peersHelp)
@@ -259,7 +260,7 @@ func cmdHub(ctx context.Context, args []string) error {
 		if *mailLogSync {
 			log.Printf("hub: people's mailboxes kept in step with their logs on the web nodes")
 			go people.SyncMail(ctx, func(ctx context.Context) []string { return webNodes(ctx, wc, *peersPath) },
-				&http.Client{Timeout: time.Minute}, 30*time.Second)
+				&http.Client{Timeout: time.Minute}, max(*mailLogEvery, 10*time.Second))
 		}
 		// Sites moved to or from people on the box.
 		go sitemove.NewAgent(sitemove.Config{Self: self, Client: wc, Holder: hub.MoveHolder{PS: people},

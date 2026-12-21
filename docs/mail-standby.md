@@ -67,6 +67,13 @@ Steps 1, 2, 3 and 6 are in the code (not yet on any machine):
 - A web node's `-mail-out` senders may list several nodes for an address,
   separated by commas.
 
+Both look for changes every 2 minutes (`-mail-log-every`, and `every` in
+the standby's file): a standby needn't be quicker, and the group's
+machines are spared. A standby's first copy of a big mailbox is best made
+by copying the mailbox folder from its machine (with its `.yggstore`
+notes, so it carries on from the same place in the log) rather than
+rebuilt message by message from the group's storage.
+
 During an outage the standby lets its owners read every message it has,
 file and flag them, and send (the copy for Sent stays on the standby until
 the group can take it). Emptying Trash needs the group's storage, most of
