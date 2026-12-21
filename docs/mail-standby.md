@@ -59,7 +59,12 @@ Steps 1, 2, 3, 4 and 6 are built, and running for the first case since
 standby (its own service, at low priority, IMAP on 1993 and SMTP on 1465
 and 1587 of its Yggdrasil address, which its firewall opens to the relay
 only); the relay has it as the backup server for both names on 993, 465
-and 587. The drill is still to come.
+and 587. Drilled on 2026-12-21/22 by blocking the relay's path to the
+main machine's mail ports (an ip6tables rule on the relay, so nothing on
+the machines themselves stops): within about a minute the relay used the
+standby; sign-in, reading, a flag and sending worked through it, a real
+mail program signed in to it with its own password, and both copies
+matched afterwards.
 
 - `yggstore hub -mail-log` keeps the box's people's mailboxes in step with
   their logs.
