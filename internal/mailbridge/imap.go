@@ -421,6 +421,46 @@ func (m *mailbox) ListMessages(uid bool, seqset *imap.SeqSet, items []imap.Fetch
 	return nil
 }
 
+// strictStructure fills in what RFC 3501's grammar requires and go-imap
+// leaves empty, from the defaults RFC 2045 gives. go-imap writes a part
+// with no Content-Transfer-Encoding as NIL, and an empty parameter list as
+// "()"; neither is allowed, and Outlook (its phone app, and Microsoft's
+// service behind it) then can't read the structure at all and shows the
+// message as having no content.
+func strictStructure(bs *imap.BodyStructure) {
+	if bs == nil {
+		return
+	}
+	if strings.EqualFold(bs.MIMEType, "multipart") {
+		if len(bs.Params) == 0 {
+			bs.Params = nil // written as NIL
+		}
+		for _, p := range bs.Parts {
+			strictStructure(p)
+		}
+	} else {
+		if bs.Encoding == "" {
+			bs.Encoding = "7bit"
+		}
+		if len(bs.Params) == 0 {
+			// A single part's parameters are always written: give it the
+			// ones it has by default or by its disposition.
+			switch {
+			case strings.EqualFold(bs.MIMEType, "text"):
+				bs.Params = map[string]string{"charset": "us-ascii"}
+			case bs.DispositionParams["filename"] != "":
+				bs.Params = map[string]string{"name": bs.DispositionParams["filename"]}
+			}
+		}
+		if strings.EqualFold(bs.MIMEType, "message") && strings.EqualFold(bs.MIMESubType, "rfc822") {
+			strictStructure(bs.BodyStructure)
+		}
+	}
+	if bs.Disposition != "" && len(bs.DispositionParams) == 0 {
+		bs.Disposition = "" // ("inline" ()) isn't allowed; NIL is
+	}
+}
+
 // traceAnswer says what a FETCH answer holds, without the mail: each body
 // part's size, or NIL.
 func traceAnswer(msg *imap.Message) string {
@@ -487,6 +527,7 @@ func (m *mailbox) fetch(e mail.Entry, seq uint32, items []imap.FetchItem) (*imap
 			if out.BodyStructure, err = backendutil.FetchBodyStructure(h, r, item == imap.FetchBodyStructure); err != nil {
 				m.b.logf("mail bridge: %s: its structure: %v", e.ID, err)
 			}
+			strictStructure(out.BodyStructure)
 		default:
 			section, err := imap.ParseBodySectionName(item)
 			if err != nil {

@@ -248,6 +248,9 @@ func (a *Accounts) ServeIMAP(ctx context.Context, addr string) error {
 	}
 	s := imapserver.New((*accountsBackend)(a))
 	s.ErrorLog = log.New(io.Discard, "", 0)
+	// Every connection here is TLS (the listener is): a wire log's wrapper
+	// hides that from go-imap, which would then refuse passwords.
+	s.AllowInsecureAuth = len(a.Wire) > 0
 	if a.Debug {
 		s.Debug = &redacted{log: a.logf}
 		s.ErrorLog = log.New(&redacted{log: a.logf}, "imap error: ", 0)

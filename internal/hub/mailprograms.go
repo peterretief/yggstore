@@ -37,7 +37,7 @@ func (u *Users) MailPrograms(certs *TLS, relays []net.IP, debug bool) *mailbridg
 		Allow:  onBoxNetworkIP,
 		Relays: relays,
 		Debug:  debug,
-		Wire:   strings.Split(os.Getenv("YGGSTORE_MAIL_WIRE"), ","),
+		Wire:   strings.FieldsFunc(os.Getenv("YGGSTORE_MAIL_WIRE"), func(r rune) bool { return r == ',' || r == ' ' }),
 		Log:    u.cfg.Logf,
 	}
 }
