@@ -164,6 +164,8 @@ func (c *wireConn) Write(b []byte) (int, error) {
 	return n, err
 }
 
+var fetchLine = regexp.MustCompile(`^\* [0-9]+ FETCH `)
+
 // imapLine is a line of the IMAP conversation itself, not of a message in
 // it: a command (tag, then a command name) or a status, count or FETCH
 // line. Everything else (the text of messages) is left out of the wire log.
@@ -416,6 +418,9 @@ func (r *redacted) Write(b []byte) (int, error) {
 		}
 		if r.commandsOnly && !imapLine.MatchString(line) {
 			continue
+		}
+		if r.commandsOnly && fetchLine.MatchString(line) && len(line) > 40 {
+			line = line[:40] + "..." // a FETCH answer's envelope holds subjects and addresses
 		}
 		if len(line) > 300 {
 			line = line[:300] + "..."

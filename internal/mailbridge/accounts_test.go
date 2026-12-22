@@ -308,7 +308,9 @@ func TestWireLogLeavesOutMail(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, all)
 		}
 	}
-	for _, bad := range []string{"secret-password", "Private matter", "Dear Kath"} {
+	r.Write([]byte("* 34 FETCH (UID 34 ENVELOPE (\"Tue, 22 Dec 2026\" \"A private subject\" ((\"Bank\" NIL \"x\" \"bank.example\"))))\r\n"))
+	all = strings.Join(got, "\n")
+	for _, bad := range []string{"secret-password", "Private matter", "Dear Kath", "A private subject"} {
 		if strings.Contains(all, bad) {
 			t.Errorf("%q logged:\n%s", bad, all)
 		}
