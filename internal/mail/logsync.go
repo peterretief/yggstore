@@ -241,6 +241,31 @@ type Sync struct {
 	HTTP     *http.Client  // to the web nodes' API
 	Client   client.Client // to fetch messages from the group
 	Logf     func(string, ...any)
+	// MaxFetch is how many messages one round fetches from the group at
+	// most (0: FetchPerRound; below 0: no limit). The rest wait for the
+	// next round, so a mailbox that gains thousands of messages at once
+	// (an import) comes in a little at a time, not all in one go.
+	MaxFetch int
+	// SendOnly sends this device's changes and applies none: for a copy
+	// made only to add to the mailbox, such as an import.
+	SendOnly bool
+
+	fetched int // this round
+}
+
+// FetchPerRound is how many messages a round fetches at most, unless
+// Sync.MaxFetch says otherwise.
+const FetchPerRound = 50
+
+// errEnough stops a round that has fetched as many messages as it may.
+var errEnough = errors.New("fetched enough messages for this round")
+
+func (s *Sync) mayFetch() bool {
+	max := s.MaxFetch
+	if max == 0 {
+		max = FetchPerRound
+	}
+	return max < 0 || s.fetched < max
 }
 
 func (s *Sync) logf(f string, a ...any) {
@@ -270,6 +295,7 @@ func (s *Sync) Once(ctx context.Context) (int, error) {
 	if b.ID == nil {
 		return 0, errors.New("no sharing key")
 	}
+	s.fetched = 0
 	box := maillog.BoxID(b.ID.Code())
 	nodes := s.WebNodes(ctx)
 	if len(nodes) == 0 {
@@ -332,6 +358,12 @@ func (s *Sync) Once(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
+	if s.SendOnly {
+		if sent < len(pend) {
+			return 0, fmt.Errorf("sent %d of %d changes; the rest next time", sent, len(pend))
+		}
+		return 0, nil
+	}
 	// Messages that couldn't be fetched before.
 	unlock = b.lock()
 	missing := b.loadLogState().Missing
@@ -347,8 +379,8 @@ func (s *Sync) Once(ctx context.Context) (int, error) {
 	var lastErr error
 	for _, addr := range nodes {
 		n, err := s.pullFrom(ctx, addr, box)
-		if err == nil {
-			return n, nil
+		if err == nil || errors.Is(err, errEnough) {
+			return n, nil // enough: the rest next round, from where this stopped
 		}
 		lastErr = err
 	}
@@ -378,6 +410,9 @@ func (s *Sync) pullFrom(ctx context.Context, addr, box string) (int, error) {
 				continue
 			}
 			ok, err := s.apply(ctx, e, c)
+			if errors.Is(err, errEnough) {
+				return err // keeps this batch's place in the log, to carry on next round
+			}
 			var nf notFetched
 			if errors.As(err, &nf) {
 				// Don't hold up the rest of the log: try it again later.
@@ -428,6 +463,10 @@ func (s *Sync) apply(ctx context.Context, e maillog.Entry, c Change) (bool, erro
 	switch c.Op {
 	case "add":
 		if !here {
+			if !s.mayFetch() {
+				return false, errEnough
+			}
+			s.fetched++
 			if err := s.fetch(ctx, c); err != nil {
 				return false, err
 			}

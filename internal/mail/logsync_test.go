@@ -231,3 +231,54 @@ func TestLogMailSortedByDomain(t *testing.T) {
 		t.Fatalf("in %q (%v)", got.Folder, err)
 	}
 }
+
+// Many messages added at once (an import) come to another device a few a
+// round, in order, and a copy that only sends applies nothing.
+func TestBigAddComesInRounds(t *testing.T) {
+	me := identity(t)
+	ctx := context.Background()
+	group := groupOf(t, 4)
+	addrs, _ := webNodes(t, 1)
+	importer := &Box{Dir: t.TempDir(), ID: me, Journal: true}
+	home := &Box{Dir: t.TempDir(), ID: me, Journal: true}
+	is, hs := syncer(importer, addrs), syncer(home, addrs)
+	is.SendOnly = true
+	hs.MaxFetch = 3
+
+	if _, err := is.Once(ctx); err != nil { // an empty copy: nothing to publish
+		t.Fatal(err)
+	}
+	var ids []string
+	for range 7 {
+		id, err := importer.Keep(ctx, client.New(), group, []byte(sample), Archive, []string{`\Seen`}, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if _, err := is.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for round, want := range []int{3, 6, 7, 7} {
+		hs.Once(ctx)
+		es, _ := home.Folder(Archive)
+		if len(es) != want {
+			t.Fatalf("round %d: home has %d, want %d", round, len(es), want)
+		}
+	}
+	for _, id := range ids {
+		if m, err := home.Read(id); err != nil || !slices.Contains(m.Flags, `\Seen`) {
+			t.Fatalf("%s: %+v %v", id, m.Summary, err)
+		}
+	}
+
+	// Home deletes one; the send-only copy doesn't follow.
+	if err := home.Delete(ctx, client.New(), ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	hs.Once(ctx)
+	is.Once(ctx)
+	if _, err := importer.Read(ids[0]); err != nil {
+		t.Fatal("the send-only copy applied a change")
+	}
+}

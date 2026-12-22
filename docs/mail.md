@@ -379,3 +379,22 @@ are logged on the web node (`mail: refused`) and counted there.
 
 A web node logs `mail: took ID for NODE` for each message, and your node
 `mail: collected ID`.
+
+### Bringing someone's old mail in
+
+When someone moves to the group's mail from another mail server, their old
+mail can come with them without stopping the machine that keeps their
+mailbox. Copy their Maildir (Dovecot's, for instance) to a machine of the
+group that has their sharing key, then:
+
+    yggstore mail import -mailbox /tmp/copy-of-their-box -sharing-key THEIR.key MAILDIR
+
+Each message goes into a new copy of their mailbox there, sealed with
+their key and stored in the group, and its arrival goes into the mailbox's
+log. Their own mailbox, and any standby, take it from the log at most 50
+messages a round (`mail.FetchPerRound`), so thousands of messages come in
+over an hour or two without loading anyone's machine. Folders keep their
+names (Spam goes to Junk, Archive to Archives); read, answered and flagged
+marks are kept; messages marked for deletion are left out. Run it again to
+add what arrived since: it remembers what it has added (`imported.txt` in
+the copy). Delete the copy, and the Maildir, when it is done.
