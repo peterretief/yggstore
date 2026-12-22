@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-imap"
@@ -46,6 +48,10 @@ type Accounts struct {
 	// Debug, if set, logs what IMAP clients and the server say, with
 	// passwords blanked, to find why a mail program won't work.
 	Debug bool
+	// Wire lists addresses (or their beginnings, such as "40.99.") whose
+	// IMAP connections are logged by command and status only: what was
+	// asked and whether it worked, never a message or a password.
+	Wire []string
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -104,8 +110,64 @@ func (a *Accounts) listen(addr string, implicit bool) (net.Listener, error) {
 	if implicit {
 		ln = tls.NewListener(ln, a.TLS)
 	}
+	if len(a.Wire) > 0 {
+		ln = &wireListener{Listener: ln, from: a.Wire, logf: a.logf}
+	}
 	return ln, nil
 }
+
+// wireListener logs the IMAP commands and status replies of connections
+// from the addresses in from (see Accounts.Wire).
+type wireListener struct {
+	net.Listener
+	from []string
+	logf func(string, ...any)
+}
+
+func (l *wireListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return c, err
+	}
+	ip := remoteIP(c.RemoteAddr())
+	for _, f := range l.from {
+		if f = strings.TrimSpace(f); f != "" && strings.HasPrefix(ip, f) {
+			n := wireN.Add(1)
+			in := &redacted{log: func(format string, a ...any) { l.logf("imap wire %s#%d client: %s", ip, n, fmt.Sprintf(format, a...)) }, commandsOnly: true}
+			out := &redacted{log: func(format string, a ...any) { l.logf("imap wire %s#%d server: %s", ip, n, fmt.Sprintf(format, a...)) }, commandsOnly: true}
+			return &wireConn{Conn: c, in: in, out: out}, nil
+		}
+	}
+	return c, nil
+}
+
+var wireN atomic.Int64
+
+type wireConn struct {
+	net.Conn
+	in, out *redacted
+}
+
+func (c *wireConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.in.Write(b[:n])
+	}
+	return n, err
+}
+
+func (c *wireConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.out.Write(b[:n])
+	}
+	return n, err
+}
+
+// imapLine is a line of the IMAP conversation itself, not of a message in
+// it: a command (tag, then a command name) or a status, count or FETCH
+// line. Everything else (the text of messages) is left out of the wire log.
+var imapLine = regexp.MustCompile(`^(\* (OK|NO|BAD|BYE|PREAUTH|CAPABILITY|FLAGS|LIST|LSUB|STATUS|SEARCH|NAMESPACE|ID|ENABLED|[0-9]+ (EXISTS|RECENT|EXPUNGE|FETCH))\b|\+ |[A-Za-z0-9.]{1,20} ((UID )?(FETCH|SEARCH|STORE|COPY|MOVE|EXPUNGE)|OK|NO|BAD|SELECT|EXAMINE|LIST|LSUB|XLIST|STATUS|CAPABILITY|NOOP|IDLE|LOGIN|LOGOUT|AUTHENTICATE|NAMESPACE|ID|ENABLE|CLOSE|UNSELECT|CHECK|APPEND|CREATE|DELETE|RENAME|SUBSCRIBE|UNSUBSCRIBE|COMPRESS|GETQUOTAROOT|GETQUOTA|STARTTLS|DONE)\b|DONE$)`)
 
 type allowListener struct {
 	net.Listener
@@ -312,9 +374,10 @@ func (l *loginServer) Next(response []byte) ([]byte, bool, error) {
 // LOGIN's, AUTHENTICATE's and any line that is only base64 (a SASL
 // answer).
 type redacted struct {
-	log  func(string, ...any)
-	mu   sync.Mutex
-	part []byte
+	log          func(string, ...any)
+	commandsOnly bool // only lines of the conversation itself (imapLine)
+	mu           sync.Mutex
+	part         []byte
 }
 
 var saslLine = regexp.MustCompile(`^[A-Za-z0-9+/]{8,}={0,2}$`)
@@ -347,6 +410,9 @@ func (r *redacted) Write(b []byte) (int, error) {
 			}
 		case saslLine.MatchString(strings.TrimSpace(line)):
 			line = "********"
+		}
+		if r.commandsOnly && !imapLine.MatchString(line) {
+			continue
 		}
 		if len(line) > 300 {
 			line = line[:300] + "..."

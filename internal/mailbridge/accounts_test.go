@@ -291,3 +291,26 @@ func TestRedacted(t *testing.T) {
 		t.Fatalf("logged:\n%s", all)
 	}
 }
+
+// The wire log keeps the conversation (commands, statuses, FETCH lines)
+// and leaves out messages and passwords.
+func TestWireLogLeavesOutMail(t *testing.T) {
+	var got []string
+	r := &redacted{log: func(f string, a ...any) { got = append(got, fmt.Sprintf(f, a...)) }, commandsOnly: true}
+	r.Write([]byte("a1 LOGIN kath@example.org secret-password\r\n"))
+	r.Write([]byte("a2 UID FETCH 53 (INTERNALDATE UID BODY.PEEK[])\r\n"))
+	r.Write([]byte("* 33 FETCH (INTERNALDATE \"22-Dec-2026 17:48:00 +0200\" UID 53 BODY[] {60}\r\n"))
+	r.Write([]byte("Subject: Private matter\r\nDear Kath, the OK from the bank came\r\n)\r\n"))
+	r.Write([]byte("a2 OK UID FETCH completed\r\n"))
+	all := strings.Join(got, "\n")
+	for _, want := range []string{"a1 LOGIN kath@example.org ********", "a2 UID FETCH 53", "* 33 FETCH (INTERNALDATE", "a2 OK UID FETCH completed"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in\n%s", want, all)
+		}
+	}
+	for _, bad := range []string{"secret-password", "Private matter", "Dear Kath"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("%q logged:\n%s", bad, all)
+		}
+	}
+}

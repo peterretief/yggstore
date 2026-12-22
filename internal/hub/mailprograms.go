@@ -37,6 +37,7 @@ func (u *Users) MailPrograms(certs *TLS, relays []net.IP, debug bool) *mailbridg
 		Allow:  onBoxNetworkIP,
 		Relays: relays,
 		Debug:  debug,
+		Wire:   strings.Split(os.Getenv("YGGSTORE_MAIL_WIRE"), ","),
 		Log:    u.cfg.Logf,
 	}
 }
