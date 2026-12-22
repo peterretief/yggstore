@@ -2,6 +2,7 @@ package mailbridge
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/smtp"
@@ -330,4 +331,40 @@ func TestNeedsContent(t *testing.T) {
 	if !needsContent(c) {
 		t.Error("NOT TEXT doesn't open messages")
 	}
+}
+
+// With Trace set, each FETCH is logged by what it asked and how much came
+// back, never the mail itself.
+func TestTrace(t *testing.T) {
+	f := setup(t)
+	var mu sync.Mutex
+	var logged []string
+	f.b.Trace = "Me"
+	f.b.Log = func(format string, a ...any) {
+		mu.Lock()
+		logged = append(logged, fmt.Sprintf(format, a...))
+		mu.Unlock()
+	}
+	c, err := imapclient.Dial(f.imap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Logout()
+	if err := c.Login("me@example.org", f.b.Password); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select("INBOX", false); err != nil {
+		t.Fatal(err)
+	}
+	fetchAll(t, c, imap.FetchUid, imap.FetchRFC822Size, imap.FetchBodyStructure, "BODY.PEEK[]")
+	mu.Lock()
+	all := strings.Join(logged, "\n")
+	mu.Unlock()
+	if !strings.Contains(all, "imap trace Me: INBOX FETCH") || !strings.Contains(all, "BODY.PEEK[]=166") || !strings.Contains(all, "BODYSTRUCTURE=") {
+		t.Fatalf("trace: %s", all)
+	}
+	if strings.Contains(all, "Subject") {
+		t.Fatalf("the mail itself in the trace: %s", all)
+	}
+	t.Log(all)
 }

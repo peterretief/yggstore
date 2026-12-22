@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	netmail "net/mail"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +129,7 @@ func (mp *mailPrograms) open(ctx context.Context, username, password, ip string)
 	}
 	c := ps.cfg.Client
 	name := p.Name
-	return &mailbridge.Bridge{Box: box, Log: u.cfg.Logf,
+	return &mailbridge.Bridge{Box: box, Log: u.cfg.Logf, Trace: traceName(name),
 		Keep: func(ctx context.Context, raw []byte, folder string, flags []string, date time.Time) error {
 			online, err := ps.cfg.Online(ctx)
 			if err != nil {
@@ -197,4 +198,16 @@ func (mp *mailPrograms) send(ctx context.Context, name string, box *mail.Box, ra
 // the box itself): mail programs are served there only.
 func onBoxNetworkIP(ip net.IP) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
+
+// traceName is the person's name if YGGSTORE_MAIL_TRACE (names, separated
+// by commas) lists them: their mail programs' FETCHes are then logged, by
+// what they ask and how much came back, never the mail itself.
+func traceName(name string) string {
+	for _, n := range strings.Split(os.Getenv("YGGSTORE_MAIL_TRACE"), ",") {
+		if n = strings.TrimSpace(n); n != "" && strings.EqualFold(n, name) {
+			return name
+		}
+	}
+	return ""
 }

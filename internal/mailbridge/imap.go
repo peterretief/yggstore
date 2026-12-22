@@ -12,10 +12,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +44,10 @@ type Bridge struct {
 	// Send hands a message to the web nodes for delivery.
 	Send func(ctx context.Context, raw []byte, rcpts []string) error
 	Log  func(string, ...any)
+	// Trace, if set, logs what each FETCH asks for and how much each body
+	// part came to, under this name: never the mail itself. For finding out
+	// what a mail program asks that it doesn't get.
+	Trace string
 
 	updates chan backend.Update
 	user    string // whose changes these are, when one server serves several mailboxes (Accounts); "" for everyone
@@ -398,15 +404,46 @@ func (m *mailbox) ListMessages(uid bool, seqset *imap.SeqSet, items []imap.Fetch
 	if err != nil {
 		return err
 	}
+	if m.b.Trace != "" {
+		m.b.logf("imap trace %s: %s FETCH %s (uid %v) %v: %d message(s)", m.b.Trace, m.name, seqset, uid, items, len(entries))
+	}
 	for i, e := range entries {
 		msg, err := m.fetch(e, seqs[i], items)
 		if err != nil {
 			m.b.logf("mail bridge: %s: %v", e.ID, err)
 			continue
 		}
+		if m.b.Trace != "" {
+			m.b.logf("imap trace %s: uid %d: %s", m.b.Trace, e.UID, traceAnswer(msg))
+		}
 		ch <- msg
 	}
 	return nil
+}
+
+// traceAnswer says what a FETCH answer holds, without the mail: each body
+// part's size, or NIL.
+func traceAnswer(msg *imap.Message) string {
+	var parts []string
+	for sec, l := range msg.Body {
+		if l == nil {
+			parts = append(parts, string(sec.FetchItem())+"=NIL")
+		} else {
+			parts = append(parts, fmt.Sprintf("%s=%d", sec.FetchItem(), l.Len()))
+		}
+	}
+	if _, ok := msg.Items[imap.FetchBodyStructure]; ok {
+		if msg.BodyStructure == nil {
+			parts = append(parts, "BODYSTRUCTURE=NIL")
+		} else {
+			parts = append(parts, fmt.Sprintf("BODYSTRUCTURE=%s/%s(%d parts)", msg.BodyStructure.MIMEType, msg.BodyStructure.MIMESubType, len(msg.BodyStructure.Parts)))
+		}
+	}
+	if _, ok := msg.Items[imap.FetchRFC822Size]; ok {
+		parts = append(parts, fmt.Sprintf("RFC822.SIZE=%d", msg.Size))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, " ")
 }
 
 func (m *mailbox) fetch(e mail.Entry, seq uint32, items []imap.FetchItem) (*imap.Message, error) {
@@ -447,7 +484,9 @@ func (m *mailbox) fetch(e mail.Entry, seq uint32, items []imap.FetchItem) (*imap
 			if err != nil {
 				return nil, err
 			}
-			out.BodyStructure, _ = backendutil.FetchBodyStructure(h, r, item == imap.FetchBodyStructure)
+			if out.BodyStructure, err = backendutil.FetchBodyStructure(h, r, item == imap.FetchBodyStructure); err != nil {
+				m.b.logf("mail bridge: %s: its structure: %v", e.ID, err)
+			}
 		default:
 			section, err := imap.ParseBodySectionName(item)
 			if err != nil {
@@ -457,7 +496,10 @@ func (m *mailbox) fetch(e mail.Entry, seq uint32, items []imap.FetchItem) (*imap
 			if err != nil {
 				return nil, err
 			}
-			l, _ := backendutil.FetchBodySection(h, r, section)
+			l, err := backendutil.FetchBodySection(h, r, section)
+			if err != nil {
+				m.b.logf("mail bridge: %s: %s: %v", e.ID, item, err)
+			}
 			out.Body[section] = l
 			if !section.Peek && !slices.Contains(e.Flags, imap.SeenFlag) {
 				e.Flags = append(e.Flags, imap.SeenFlag)
