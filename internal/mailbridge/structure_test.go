@@ -59,7 +59,12 @@ func TestStructureIsStrict(t *testing.T) {
 			t.Errorf("not RFC 3501: %s", bs)
 		}
 	}
-	for _, want := range []string{`("text" "plain" ("charset" "UTF-8") NIL NIL "7bit"`, `("text" "html" ("charset" "us-ascii") NIL NIL "quoted-printable"`, `("application" "pdf" ("name" "inv.pdf") NIL NIL "base64"`} {
+	for _, bs := range got {
+		if strings.Contains(bs, "NIL) (") {
+			t.Errorf("a space between a multipart's parts (Outlook's app can't read it): %s", bs)
+		}
+	}
+	for _, want := range []string{`NIL NIL NIL NIL)("text" "html"`, `("text" "plain" ("charset" "UTF-8") NIL NIL "7bit"`, `("text" "html" ("charset" "us-ascii") NIL NIL "quoted-printable"`, `("application" "pdf" ("name" "inv.pdf") NIL NIL "base64"`} {
 		if !strings.Contains(strings.Join(got, "\n"), want) {
 			t.Errorf("missing %s in\n%s", want, strings.Join(got, "\n"))
 		}
