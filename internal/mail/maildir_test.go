@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -196,5 +197,37 @@ func TestFlatMailboxIsFiled(t *testing.T) {
 	in, _ = box.Folder(Inbox)
 	if len(in) != 2 || in[1].ID != "m3" || in[1].UID != 9 {
 		t.Fatalf("new mail: %+v", in)
+	}
+}
+
+// A standby copy gets its own UIDVALIDITY in every folder, and every
+// message keeps its UID.
+func TestRenumberKeepsUIDs(t *testing.T) {
+	box := &Box{Dir: t.TempDir(), ID: identity(t)}
+	ctx := context.Background()
+	id, err := box.Keep(ctx, client.New(), groupOf(t, 4), []byte(sample), Inbox, nil, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.CreateFolder("Projects")
+	other, _ := box.Keep(ctx, client.New(), groupOf(t, 4), []byte(strings.Replace(sample, "Subject:", "Subject: 2", 1)), "Projects", nil, time.Time{})
+	before := box.Validity()
+	es, _ := box.Folder(Inbox)
+	v, err := box.Renumber()
+	if err != nil || v == before || box.Validity() != v {
+		t.Fatalf("renumber: %d -> %d (now %d) %v", before, v, box.Validity(), err)
+	}
+	for _, f := range []string{Inbox, "Projects"} {
+		ul, _ := os.ReadFile(filepath.Join(box.Dir, f, uidListFile))
+		if !strings.HasPrefix(string(ul), fmt.Sprintf("3 V%d ", v)) {
+			t.Errorf("%s: %q", f, ul)
+		}
+	}
+	after, _ := box.Folder(Inbox)
+	if len(after) != 1 || after[0].UID != es[0].UID || after[0].ID != id {
+		t.Errorf("inbox UIDs changed: %+v -> %+v", es, after)
+	}
+	if p, _ := box.Folder("Projects"); len(p) != 1 || p[0].ID != other || p[0].UID != 1 {
+		t.Errorf("projects: %+v", p)
 	}
 }

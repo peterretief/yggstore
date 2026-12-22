@@ -81,6 +81,29 @@ func (b *Box) Validity() uint32 {
 	return u.validity
 }
 
+// Renumber gives the mailbox a new UIDVALIDITY, keeping every message's
+// UID. A copy kept elsewhere (a standby) numbers what reaches it in its own
+// order, so it must not share the original's UIDVALIDITY: with its own, a
+// mail program that is moved from one to the other sees a new mailbox and
+// reads it afresh, instead of asking one copy for the other's numbers
+// (which shows as empty or wrong messages).
+func (b *Box) Renumber() (uint32, error) {
+	defer b.lock()()
+	old := b.validity()
+	v := uint32(time.Now().Unix())
+	if v == old {
+		v++
+	}
+	for _, f := range append(slices.Clone(StandardFolders), b.customFolders()...) {
+		u := b.loadUIDs(f, old, 0)
+		u.validity, u.changed = v, true
+		if err := b.saveUIDs(f, u); err != nil {
+			return 0, err
+		}
+	}
+	return v, nil
+}
+
 // ErrNoFolder means there is no folder by that name.
 var ErrNoFolder = errors.New("no such folder")
 

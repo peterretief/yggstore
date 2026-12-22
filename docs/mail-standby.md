@@ -84,6 +84,17 @@ by copying the mailbox folder from its machine (with its `.yggstore`
 notes, so it carries on from the same place in the log) rather than
 rebuilt message by message from the group's storage.
 
+A copy made that way also carries the mailbox's UIDVALIDITY, the number a
+mail program uses to know the message numbers it has seen still mean the
+same messages. The standby numbers new messages in the order they reach
+it, not the main machine's order, so sharing it went wrong: after the
+drill, Microsoft's service behind Kath's Outlook app asked the main
+machine for the standby's numbers and showed "no content". The standby
+now gives each copy its own UIDVALIDITY, once, when it starts (noted in
+the copy's `.yggstore/standby-numbers`). A mail program that is moved to
+the standby, or back, then sees a new mailbox and reads it afresh: slower
+once, but never the wrong message.
+
 During an outage the standby lets its owners read every message it has,
 file and flag them, and send (the copy for Sent stays on the standby until
 the group can take it). Emptying Trash needs the group's storage, most of

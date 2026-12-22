@@ -21,6 +21,7 @@ import (
 	"net/http"
 	netmail "net/mail"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -151,9 +152,33 @@ func (s *Standby) open() error {
 		if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 			return err
 		}
-		s.boxes = append(s.boxes, &held{cfg: m, box: &mail.Box{Dir: m.Dir, ID: id, Journal: true}})
+		box := &mail.Box{Dir: m.Dir, ID: id, Journal: true}
+		if err := ownNumbers(box); err != nil {
+			return fmt.Errorf("mailbox %s: %w", m.Name, err)
+		}
+		s.boxes = append(s.boxes, &held{cfg: m, box: box})
 	}
 	return nil
+}
+
+// ownNumbers gives a copy its own UIDVALIDITY, once. The copy numbers
+// messages in the order they reach it, which isn't the owner's order, so
+// sharing the owner's UIDVALIDITY (as a copy made from the owner's files
+// does) would let a mail program that moves over ask for the wrong
+// messages. Its own makes the program read the mailbox afresh instead.
+func ownNumbers(box *mail.Box) error {
+	mark := filepath.Join(box.Dir, ".yggstore", "standby-numbers")
+	if _, err := os.Stat(mark); err == nil {
+		return nil
+	}
+	v, err := box.Renumber()
+	if err != nil {
+		return fmt.Errorf("its own numbering: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(mark, []byte(fmt.Sprintf("%d\n", v)), 0o600)
 }
 
 // Run keeps the mailboxes in step and serves them until ctx ends.

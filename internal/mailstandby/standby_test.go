@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peterretief/yggstore/internal/mail"
 	"github.com/peterretief/yggstore/internal/password"
 	"github.com/peterretief/yggstore/internal/share"
 )
@@ -112,5 +113,29 @@ func TestLoadChecks(t *testing.T) {
 		if _, err := Load(filepath.Join(dir, "c.json")); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+// A copy made from the owner's files carries the owner's UIDVALIDITY; the
+// standby gives it its own, once, and keeps it after.
+func TestCopyGetsItsOwnNumbers(t *testing.T) {
+	dir := t.TempDir()
+	inbox := filepath.Join(dir, "INBOX")
+	os.MkdirAll(inbox, 0o700)
+	os.WriteFile(filepath.Join(inbox, "dovecot-uidlist"), []byte("3 V1700000000 N3\n1 :aaa\n2 :bbb\n"), 0o600)
+	box := &mail.Box{Dir: dir}
+	if err := ownNumbers(box); err != nil {
+		t.Fatal(err)
+	}
+	v := box.Validity()
+	if v == 1700000000 {
+		t.Fatal("still the owner's numbering")
+	}
+	ul, _ := os.ReadFile(filepath.Join(inbox, "dovecot-uidlist"))
+	if !strings.Contains(string(ul), "1 :aaa\n2 :bbb\n") {
+		t.Fatalf("UIDs lost: %q", ul)
+	}
+	if err := ownNumbers(box); err != nil || box.Validity() != v {
+		t.Fatalf("changed again: %d -> %d %v", v, box.Validity(), err)
 	}
 }
